@@ -46,8 +46,8 @@
     <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.0" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <!-- NetSparkle 4.0 preview is the Avalonia 12 line; core 3.1.1-preview pairs with it. -->
-    <PackageReference Include="NetSparkleUpdater.SparkleUpdater" Version="3.1.1-preview20261011001" />
-    <PackageReference Include="NetSparkleUpdater.UI.Avalonia" Version="4.0.0-preview20261011001" />
+    <PackageReference Include="NetSparkleUpdater.SparkleUpdater" Version="4.0.0-preview20261129002" />
+    <PackageReference Include="NetSparkleUpdater.UI.Avalonia" Version="4.0.0-preview20261129002" />
     <!-- Transitive (Linux D-Bus) dependency of Avalonia; pinned to the patched release (GHSA-xrw6-gwf8-vvr9). -->
   </ItemGroup>
 
