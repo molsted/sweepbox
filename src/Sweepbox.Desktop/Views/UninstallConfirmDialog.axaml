@@ -4,7 +4,7 @@
         xmlns:views="using:Sweepbox.Desktop.Views"
         x:Class="Sweepbox.Desktop.Views.UninstallConfirmDialog"
         x:DataType="views:UninstallConfirmation"
-        Title="Uninstall packages"
+        Title="{Binding WindowTitle}"
         Icon="/Assets/app-icon.png"
         Width="440" SizeToContent="Height" CanResize="False" ShowInTaskbar="False"
         WindowStartupLocation="CenterOwner">
@@ -14,14 +14,14 @@
             <StackPanel Orientation="Horizontal" Spacing="12">
                 <Image Source="/Assets/app-icon.png" Width="40" Height="40" />
                 <StackPanel VerticalAlignment="Center">
-                    <TextBlock Classes="h1" Text="Uninstall packages?" />
+                    <TextBlock Classes="h1" Text="{Binding Heading}" />
                     <TextBlock Text="{Binding Summary}" Opacity="0.9" />
                 </StackPanel>
             </StackPanel>
         </Border>
 
         <StackPanel Margin="20" Spacing="12">
-            <TextBlock TextWrapping="Wrap" Text="Sweepbox will uninstall:" />
+            <TextBlock TextWrapping="Wrap" Text="{Binding Intro}" />
             <Border Classes="card">
                 <ScrollViewer MaxHeight="220">
                     <ItemsControl ItemsSource="{Binding Lines}">
@@ -36,14 +36,14 @@
             <ItemsControl ItemsSource="{Binding Notes}" IsVisible="{Binding HasNotes}">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="sys:String">
-                        <TextBlock Classes="muted" Text="{Binding}" Margin="0,1" />
+                        <TextBlock Classes="muted" Text="{Binding}" TextWrapping="Wrap" Margin="0,1" />
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
             <TextBlock Classes="muted"
-                       Text="The output appears in the Live log. Packages that fail stay installed." />
+                       TextWrapping="Wrap" Text="{Binding Footer}" />
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,8,0,0">
-                <Button Content="Uninstall" Click="OnUninstall" />
+                <Button Content="{Binding ActionText}" Click="OnUninstall" />
                 <Button Classes="accent" Content="Cancel" Click="OnCancel" IsDefault="True" IsCancel="True" />
             </StackPanel>
         </StackPanel>

@@ -122,11 +122,16 @@
                             </StackPanel>
                             <TextBlock DockPanel.Dock="Right" Classes="muted" Text="Measuring sizes…" VerticalAlignment="Center"
                                        TextWrapping="NoWrap" Margin="8,0,0,0" IsVisible="{Binding IsMeasuring}" />
-                            <TextBox Text="{Binding SearchText}" PlaceholderText="Search" />
+                            <TextBlock DockPanel.Dock="Right" Classes="muted" Text="Searching…" VerticalAlignment="Center"
+                                       TextWrapping="NoWrap" Margin="8,0,0,0" IsVisible="{Binding IsSearching}" />
+                            <TextBox Text="{Binding SearchText}" PlaceholderText="Search installed packages and packages to install" />
                         </DockPanel>
 
-                        <Button DockPanel.Dock="Bottom" HorizontalAlignment="Right" Margin="0,8,0,0" Classes="accent"
-                                Content="{Binding UninstallLabel}" Command="{Binding UninstallSelectedCommand}" />
+                        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,8,0,0">
+                            <Button Classes="accent" Content="{Binding InstallLabel}" Command="{Binding InstallSelectedCommand}"
+                                    IsVisible="{Binding ShowAvailable}" />
+                            <Button Classes="accent" Content="{Binding UninstallLabel}" Command="{Binding UninstallSelectedCommand}" />
+                        </StackPanel>
 
                         <StackPanel DockPanel.Dock="Top" Spacing="6">
                             <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsLoading}" />
@@ -135,6 +140,7 @@
                         </StackPanel>
 
                         <ScrollViewer>
+                          <StackPanel>
                             <ItemsControl ItemsSource="{Binding Groups}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="vm:PackageGroup">
@@ -173,6 +179,48 @@
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
+
+                            <Expander IsExpanded="True" IsVisible="{Binding ShowAvailable}" HorizontalAlignment="Stretch" Margin="0,0,0,6">
+                                <Expander.Header>
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock Text="Available to install" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                        <TextBlock Classes="muted" Text="{Binding Available.Count}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Expander.Header>
+                                <StackPanel>
+                                    <ItemsControl ItemsSource="{Binding SearchErrors}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="x:String">
+                                                <TextBlock Classes="muted" Text="{Binding}" Margin="0,1" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <ItemsControl ItemsSource="{Binding Available}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:AvailableItem">
+                                                <DockPanel>
+                                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4"
+                                                                VerticalAlignment="Center" Margin="8,0,12,0">
+                                                        <TextBlock Classes="muted" Text="{Binding SourceText}" TextWrapping="NoWrap" />
+                                                        <TextBlock Classes="muted" Text="·" IsVisible="{Binding HasFlag}" />
+                                                        <TextBlock Text="{Binding FlagText}" IsVisible="{Binding HasFlag}" TextWrapping="NoWrap"
+                                                                   Foreground="{StaticResource BrandOrangeBrush}" />
+                                                    </StackPanel>
+                                                    <CheckBox IsChecked="{Binding IsChecked}">
+                                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                                            <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
+                                                            <TextBlock Classes="muted" Text="{Binding Description}" VerticalAlignment="Center"
+                                                                       TextTrimming="CharacterEllipsis" MaxWidth="320"
+                                                                       IsVisible="{Binding HasDescription}" />
+                                                        </StackPanel>
+                                                    </CheckBox>
+                                                </DockPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Expander>
+                          </StackPanel>
                         </ScrollViewer>
                     </DockPanel>
                 </Panel>
