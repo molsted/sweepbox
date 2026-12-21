@@ -71,9 +71,15 @@ for ARCH in $ARCHS; do
   while IFS= read -r -d '' f; do
     [[ "$f" == "$APP/Contents/MacOS/Sweepbox" ]] && continue
     # Quiet on success ("replacing existing signature"), but show which file failed and why.
+    # Ad-hoc: drop the vendor's (timestamped) signature first; replacing it in place fails on a
+    # runner whose clock is off ("timestamps differ by N seconds"), even with --timestamp=none.
+    if [[ "$SIGN_IDENTITY" == "-" ]] && codesign -d "$f" >/dev/null 2>&1; then
+      codesign --remove-signature "$f"
+    fi
     if ! out="$(codesign "${SIGN_ARGS[@]}" "$f" 2>&1)"; then
       echo "codesign failed for ${f#"$APP/"}:" >&2
       echo "$out" >&2
+      sntp time.apple.com 2>&1 | tail -1 >&2 || true  # shows the clock offset, for diagnosis
       exit 1
     fi
   done < <(find "$APP/Contents/MacOS" -type f -print0)
