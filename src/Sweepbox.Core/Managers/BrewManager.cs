@@ -291,7 +291,7 @@ public sealed partial class BrewManager : PackageManager
     private async Task<IReadOnlyList<string>> SearchNamesAsync(ICommandRunner runner, string executable, string kind, string term,
         int limit, CancellationToken cancellationToken)
     {
-        var output = await SearchProbeAsync(runner, executable, Env, cancellationToken, "search", kind, term);
+        var output = await SearchProbeAsync(runner, executable, Env, cancellationToken, "search", kind, "--", term);
         if (output.Succeeded)
             return BrewSearch.ParseNames(output.Lines, limit);
         if (BrewSearch.IsNoMatches(output.Lines))
@@ -300,16 +300,17 @@ public sealed partial class BrewManager : PackageManager
     }
 
     /// <summary>
-    /// Descriptions for the names. One unknown name fails the whole call, so it is dropped (and returned as stale,
-    /// since it can't be installed either) and the call retried once; if that fails too, the names are shown
-    /// without descriptions.
+    /// Descriptions for the names. One unknown name fails the whole call, so each name brew reports as unknown is
+    /// dropped (and returned as stale, since it can't be installed either) and the call retried; if it fails without
+    /// naming one, the names are shown without descriptions.
     /// </summary>
     private static async Task<(IReadOnlyDictionary<string, (string? Desc, bool MayNeedPassword)> Info, IReadOnlyList<string> Stale)> SearchInfoAsync(
         ICommandRunner runner, string executable, string kind, IReadOnlyList<string> names, CancellationToken cancellationToken)
     {
         var remaining = names.ToList();
         var stale = new List<string>();
-        for (var attempt = 0; attempt < 2 && remaining.Count > 0; attempt++)
+        // Brew stops at the first unknown name, so each retry drops one; at most one try per name plus one.
+        for (var attempt = 0; attempt <= names.Count && remaining.Count > 0; attempt++)
         {
             var output = await SearchProbeAsync(runner, executable, Env, cancellationToken, ["info", "--json=v2", kind, .. remaining]);
             if (output.Succeeded)

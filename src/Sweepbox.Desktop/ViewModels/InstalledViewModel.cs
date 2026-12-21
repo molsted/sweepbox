@@ -523,6 +523,18 @@ public partial class InstalledViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(ShowAvailable));
     }
 
+    private void RemoveInstalledFromAvailable()
+    {
+        if (_inventories is null || Available.Count == 0)
+            return;
+        var keep = AvailableFilter.Exclude([.. Available.Select(i => i.Package)], [.. _inventories.SelectMany(i => i.Packages)])
+            .Select(p => p.Key).ToHashSet();
+        foreach (var item in Available.Where(i => !keep.Contains(i.Package.Key)).ToList())
+            Available.Remove(item);
+        UpdateInstallCount();
+        OnPropertyChanged(nameof(ShowAvailable));
+    }
+
     /// <summary>Cancels a search in progress; its results are ignored.</summary>
     private void CancelSearch()
     {
@@ -584,6 +596,8 @@ public partial class InstalledViewModel : ViewModelBase, IDisposable
             {
                 BuildGroups(inventories, keepTicks);
                 _inventories = inventories;
+                // Results that arrived before this list (or for an older one) may name packages that are installed.
+                RemoveInstalledFromAvailable();
                 StartMeasuring(inventories);
                 if (searchAgain && _searchedTerm is not null)
                     StartSearch(keepTicks);

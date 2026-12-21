@@ -43,7 +43,7 @@ public static class SearchTerm
 
     /// <summary>
     /// The trimmed term with leading dashes removed (so it can't be read as an option) and <c>/regex/</c> slashes
-    /// removed (Homebrew would treat it as a regex). Null when there is nothing to search, the term is longer than
+    /// removed (Homebrew would treat it as a regex), repeatedly, until neither is left. Null when there is nothing to search, the term is longer than
     /// 100 characters, or it contains control characters.
     /// </summary>
     public static string? Clean(string? raw)
@@ -53,10 +53,16 @@ public static class SearchTerm
         var term = raw.Trim();
         if (term.Length > MaxLength)
             return null;
-        term = term.TrimStart('-');
-        if (term.Length >= 2 && term[0] == '/' && term[^1] == '/')
-            term = term[1..^1];
-        term = term.Trim();
+        // Repeat until nothing changes: "- -rf", "/--help/" and "//x//" must not leave an option or a regex behind.
+        string previous;
+        do
+        {
+            previous = term;
+            term = term.Trim().TrimStart('-').Trim();
+            if (term.Length >= 2 && term[0] == '/' && term[^1] == '/')
+                term = term[1..^1];
+        }
+        while (term != previous);
         return term.Length == 0 ? null : term;
     }
 }

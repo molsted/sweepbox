@@ -51,10 +51,16 @@ internal static partial class Program
     }
 
     // Also used by the XAML previewer.
-    public static AppBuilder BuildAvaloniaApp()
+    public static AppBuilder BuildAvaloniaApp() => BuildAvaloniaApp(showInDock: false);
+
+    /// <param name="showInDock">
+    /// macOS: run as a regular app. The password helper needs it, so its window becomes the key window and typing
+    /// goes into it rather than into the app that was in front.
+    /// </param>
+    public static AppBuilder BuildAvaloniaApp(bool showInDock)
         => AppBuilder.Configure<App>()
             .UsePlatformDetect()
-            .With(new MacOSPlatformOptions { ShowInDock = false })
+            .With(new MacOSPlatformOptions { ShowInDock = showInDock })
             .WithInterFont()
             .LogToTrace();
 

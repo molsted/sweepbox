@@ -24,7 +24,7 @@ internal static class AskPass
         if (PasswordPrompt.ReadReason(AppPaths.Default().AskPassReasonFile) is not { } reason)
             return 1;
         App.AskPassReason = reason;
-        Program.BuildAvaloniaApp().StartWithClassicDesktopLifetime(args, ShutdownMode.OnMainWindowClose);
+        Program.BuildAvaloniaApp(showInDock: true).StartWithClassicDesktopLifetime(args, ShutdownMode.OnMainWindowClose);
         var password = App.AskPassPassword;
         App.AskPassPassword = null;
         if (password is null)

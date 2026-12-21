@@ -46,6 +46,11 @@ public sealed class SearchTests : IDisposable
     [InlineData("-rf", "rf")]
     [InlineData("/zo+m/", "zo+m")]
     [InlineData("z", "z")]
+    [InlineData("- -rf", "rf")]
+    [InlineData("/--help/", "help")]
+    [InlineData("-- --source=x", "source=x")]
+    [InlineData("- /.*/", ".*")]
+    [InlineData("//x//", "x")]
     public void Search_terms_are_cleaned_so_they_cannot_be_read_as_options(string raw, string expected) =>
         Assert.Equal(expected, SearchTerm.Clean(raw));
 
@@ -54,6 +59,7 @@ public sealed class SearchTests : IDisposable
     [InlineData("   ")]
     [InlineData("--")]
     [InlineData("//")]
+    [InlineData("- / - /")]
     [InlineData("a\nb")]
     [InlineData(null)]
     public void Search_terms_that_must_not_be_searched_are_null(string? raw) => Assert.Null(SearchTerm.Clean(raw));
@@ -180,8 +186,8 @@ public sealed class SearchTests : IDisposable
     private static FakeRunner BrewSearchRunner()
     {
         var runner = new FakeRunner();
-        runner.ProbeAnswers["search --cask zoom"] = "zoom\nvisual-studio-code\n";
-        runner.ProbeAnswers["search --formula zoom"] = "wget\n";
+        runner.ProbeAnswers["search --cask -- zoom"] = "zoom\nvisual-studio-code\n";
+        runner.ProbeAnswers["search --formula -- zoom"] = "wget\n";
         runner.ProbeAnswers["info --json=v2 --cask zoom visual-studio-code"] = ZoomInfo;
         runner.ProbeAnswers["info --json=v2 --formula wget"] = WgetInfo;
         return runner;
@@ -217,8 +223,8 @@ public sealed class SearchTests : IDisposable
         var runner = new FakeRunner();
         foreach (var kind in (string[])["--cask", "--formula"])
         {
-            runner.ProbeAnswers[$"search {kind} zzz"] = "Error: No formulae or casks found for \"zzz\".";
-            runner.ProbeExitCodes[$"search {kind} zzz"] = 1;
+            runner.ProbeAnswers[$"search {kind} -- zzz"] = "Error: No formulae or casks found for \"zzz\".";
+            runner.ProbeExitCodes[$"search {kind} -- zzz"] = 1;
         }
 
         Assert.Empty(await new BrewManager().SearchAsync(runner, "/fake/brew", "zzz", 20, CancellationToken.None));
@@ -229,8 +235,8 @@ public sealed class SearchTests : IDisposable
     public async Task A_failed_brew_search_throws_with_the_reason()
     {
         var runner = new FakeRunner();
-        runner.ProbeAnswers["search --cask zoom"] = "Error: something broke";
-        runner.ProbeExitCodes["search --cask zoom"] = 1;
+        runner.ProbeAnswers["search --cask -- zoom"] = "Error: something broke";
+        runner.ProbeExitCodes["search --cask -- zoom"] = 1;
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             new BrewManager().SearchAsync(runner, "/fake/brew", "zoom", 20, CancellationToken.None));
@@ -241,7 +247,7 @@ public sealed class SearchTests : IDisposable
     public async Task Brew_info_retries_without_the_name_it_reports_as_unknown()
     {
         var runner = BrewSearchRunner();
-        runner.ProbeAnswers["search --cask zoom"] = "stale\nzoom\n";
+        runner.ProbeAnswers["search --cask -- zoom"] = "stale\nzoom\n";
         runner.ProbeAnswers["info --json=v2 --cask stale zoom"] = "Error: Cask 'stale' is unavailable: No Cask with this name exists.";
         runner.ProbeExitCodes["info --json=v2 --cask stale zoom"] = 1;
         runner.ProbeAnswers["info --json=v2 --cask zoom"] = ZoomInfo;
@@ -250,6 +256,23 @@ public sealed class SearchTests : IDisposable
 
         Assert.Equal(["zoom", "wget"], found.Select(p => p.Name));
         Assert.Equal("Video communication and virtual meeting platform", found[0].Description);
+    }
+
+    [Fact]
+    public async Task Brew_info_drops_every_unknown_name_it_reports_one_at_a_time()
+    {
+        var runner = BrewSearchRunner();
+        runner.ProbeAnswers["search --cask -- zoom"] = "stale1\nzoom\nstale2\n";
+        runner.ProbeAnswers["info --json=v2 --cask stale1 zoom stale2"] = "Error: Cask 'stale1' is unavailable: No Cask with this name exists.";
+        runner.ProbeExitCodes["info --json=v2 --cask stale1 zoom stale2"] = 1;
+        runner.ProbeAnswers["info --json=v2 --cask zoom stale2"] = "Error: Cask 'stale2' is unavailable: No Cask with this name exists.";
+        runner.ProbeExitCodes["info --json=v2 --cask zoom stale2"] = 1;
+        runner.ProbeAnswers["info --json=v2 --cask zoom"] = ZoomInfo;
+
+        var found = await new BrewManager().SearchAsync(runner, "/fake/brew", "zoom", 20, CancellationToken.None);
+
+        Assert.Equal(["zoom", "wget"], found.Select(p => p.Name));
+        Assert.True(found[0].MayNeedPassword);
     }
 
     [Fact]
