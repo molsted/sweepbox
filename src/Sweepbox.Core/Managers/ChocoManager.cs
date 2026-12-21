@@ -65,6 +65,49 @@ public sealed class ChocoManager : PackageManager
             : new ManagerInventory(Id, DisplayName, ParseList(list.Lines), null);
     }
 
+    /// <summary>
+    /// <c>choco search</c> against the configured sources, matching package ids only (less noisy). Works on
+    /// Chocolatey 1.x and 2.x alike.
+    /// </summary>
+    public override async Task<IReadOnlyList<AvailablePackage>> SearchAsync(ICommandRunner runner, string executable, string term,
+        int limit, CancellationToken cancellationToken)
+    {
+        var output = await SearchProbeAsync(runner, executable, new Dictionary<string, string>(), cancellationToken,
+            "search", term, "--limit-output", "--by-id-only", $"--page-size={limit}");
+        if (!output.Succeeded)
+            throw SearchFailed($"choco search {term}", output);
+        return ParseSearch(output.Lines, limit);
+    }
+
+    /// <summary>
+    /// Parses <c>choco search --limit-output</c> ("id|version"). Hides Chocolatey's own packages and
+    /// "X.install"/"X.portable" when plain "X" is also found; keeps only safe names.
+    /// </summary>
+    internal static IReadOnlyList<AvailablePackage> ParseSearch(IEnumerable<string> lines, int limit)
+    {
+        var ids = lines.Select(l => l.Trim().Split('|'))
+            .Where(parts => parts.Length == 2 && PackageNames.IsSafe(parts[0]))
+            .Select(parts => parts[0])
+            .ToList();
+        var names = new HashSet<string>(ids, StringComparer.OrdinalIgnoreCase);
+        return
+        [
+            .. ids.Where(id => !IsProtectedName(id) && BaseOfListedVariant(id, names) is null)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(limit)
+                .Select(id => new AvailablePackage("choco", id, null, PackageKind.Package)),
+        ];
+    }
+
+    public override CommandSpec BuildInstallStep(AppSettings settings, string executable, AvailablePackage package)
+    {
+        RequireSafeName(package.Name);
+        return new($"Install {package.Name}", executable, ["install", package.Name, "--yes", "--no-progress", "--limit-output"])
+        {
+            Elevate = settings.Choco.ElevateWithUac,
+        };
+    }
+
     public override CommandSpec BuildUninstallStep(AppSettings settings, string executable, InstalledPackage package) =>
         new($"Uninstall {package.Name}", executable, ["uninstall", package.Name, "--yes", "--no-progress", "--limit-output"])
         {

@@ -380,4 +380,74 @@ public sealed class SearchTests : IDisposable
     public void Npm_refuses_to_install_an_unsafe_name() =>
         Assert.Throws<ArgumentException>(() =>
             new NpmManager().BuildInstallStep(new AppSettings(), "/fake/npm", new("npm", "../x", null, PackageKind.Package)));
+
+    // ---- Chocolatey ----
+
+    [Fact]
+    public void Choco_search_hides_chocolatey_itself_and_variants_of_listed_packages()
+    {
+        var found = ChocoManager.ParseSearch(
+            ["git|2.47", "git.install|2.47", "chocolatey|2.4", "chocolatey-core.extension|1", "7zip.portable|24", "junk line", "-evil|1"], 20);
+
+        Assert.Equal(["git", "7zip.portable"], found.Select(p => p.Name));
+        Assert.All(found, p => Assert.Equal(PackageKind.Package, p.Kind));
+    }
+
+    [Fact]
+    public void Choco_search_stops_at_the_limit() =>
+        Assert.Equal(["a"], ChocoManager.ParseSearch(["a|1", "b|1"], 1).Select(p => p.Name));
+
+    [Fact]
+    public async Task Choco_search_matches_ids_only_and_pages_by_the_limit()
+    {
+        var runner = new FakeRunner();
+        runner.ProbeAnswers["search git --limit-output --by-id-only --page-size=20"] = "git|2.47\ngitkraken|10\n";
+
+        var found = await new ChocoManager(null).SearchAsync(runner, "/fake/choco", "git", 20, CancellationToken.None);
+
+        Assert.Equal(["git", "gitkraken"], found.Select(p => p.Name));
+    }
+
+    [Fact]
+    public async Task A_failed_choco_search_throws()
+    {
+        var runner = new FakeRunner();
+        runner.ProbeExitCodes["search git --limit-output --by-id-only --page-size=20"] = 1;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new ChocoManager(null).SearchAsync(runner, "/fake/choco", "git", 20, CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Choco_installs_elevated_as_the_setting_says(bool elevate)
+    {
+        var settings = new AppSettings();
+        settings.Choco.ElevateWithUac = elevate;
+
+        var step = new ChocoManager(null).BuildInstallStep(settings, "/fake/choco", new("choco", "git", null, PackageKind.Package));
+
+        Assert.Equal("Install git", step.Description);
+        Assert.Equal(["install", "git", "--yes", "--no-progress", "--limit-output"], step.Arguments);
+        Assert.Equal(elevate, step.Elevate);
+    }
+
+    [Fact]
+    public void Choco_refuses_to_install_an_unsafe_name() =>
+        Assert.Throws<ArgumentException>(() =>
+            new ChocoManager(null).BuildInstallStep(new AppSettings(), "/fake/choco", new("choco", "a b", null, PackageKind.Package)));
+
+    [Fact]
+    public void Installing_chocolatey_packages_mentions_the_administrator_prompt()
+    {
+        var settings = new AppSettings();
+        settings.Choco.ElevateWithUac = true;
+        AvailablePackage[] choco = [new("choco", "git", null, PackageKind.Package)];
+
+        Assert.Equal(["You'll be asked for administrator permission once per Chocolatey package."],
+            UninstallNotes.ForInstall(settings, choco, isElevated: false));
+        Assert.Empty(UninstallNotes.ForInstall(settings, choco, isElevated: true));
+        Assert.Empty(UninstallNotes.ForInstall(settings, [new("npm", "x", null, PackageKind.Package)], isElevated: false));
+    }
 }
