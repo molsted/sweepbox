@@ -67,7 +67,12 @@ for ARCH in $ARCHS; do
   # The main executable is signed last, as part of the bundle.
   while IFS= read -r -d '' f; do
     [[ "$f" == "$APP/Contents/MacOS/Sweepbox" ]] && continue
-    codesign "${SIGN_ARGS[@]}" "$f" 2>/dev/null
+    # Quiet on success ("replacing existing signature"), but show which file failed and why.
+    if ! out="$(codesign "${SIGN_ARGS[@]}" "$f" 2>&1)"; then
+      echo "codesign failed for ${f#"$APP/"}:" >&2
+      echo "$out" >&2
+      exit 1
+    fi
   done < <(find "$APP/Contents/MacOS" -type f -print0)
   codesign "${SIGN_ARGS[@]}" "$APP"
   codesign --verify --strict "$APP"
