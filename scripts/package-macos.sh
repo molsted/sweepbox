@@ -61,7 +61,10 @@ for ARCH in $ARCHS; do
 
   echo "==> Signing ($([[ "$SIGN_IDENTITY" == "-" ]] && echo ad-hoc || echo "$SIGN_IDENTITY"))"
   SIGN_ARGS=(--force --timestamp --options runtime --entitlements "$ROOT/installer/macos/entitlements.plist" -s "$SIGN_IDENTITY")
-  [[ "$SIGN_IDENTITY" == "-" ]] && SIGN_ARGS=(--force -s -)
+  # Ad-hoc signatures get no secure timestamp; without --timestamp=none codesign still contacts
+  # Apple's timestamp server when replacing Microsoft's timestamped dylib signatures, and fails
+  # on a runner whose clock is a few minutes off ("timestamps differ by N seconds").
+  [[ "$SIGN_IDENTITY" == "-" ]] && SIGN_ARGS=(--force --timestamp=none -s -)
   # .NET keeps managed dlls/json next to the executable, so every file in MacOS/ is signed
   # individually (as in Avalonia's macOS deployment guide), then the bundle itself.
   # The main executable is signed last, as part of the bundle.
