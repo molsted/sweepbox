@@ -39,15 +39,15 @@
          runtime, which breaks restore-locked CI (the version drifts with the runner image). An
          explicit reference wins over the auto-injected one and keeps the lock file stable;
          upgrade it together with the lock files. -->
-    <PackageReference Include="Microsoft.NET.ILLink.Tasks" Version="10.0.15" />
+    <PackageReference Include="Microsoft.NET.ILLink.Tasks" Version="10.0.16" />
     <PackageReference Include="Avalonia" Version="12.2.0" />
     <PackageReference Include="Avalonia.Desktop" Version="12.2.0" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.0" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.0" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <!-- NetSparkle 4.0 preview is the Avalonia 12 line; core 3.1.1-preview pairs with it. -->
-    <PackageReference Include="NetSparkleUpdater.SparkleUpdater" Version="3.1.1-preview20261011001" />
-    <PackageReference Include="NetSparkleUpdater.UI.Avalonia" Version="4.0.0-preview20261011001" />
+    <PackageReference Include="NetSparkleUpdater.SparkleUpdater" Version="4.0.0-preview20261129002" />
+    <PackageReference Include="NetSparkleUpdater.UI.Avalonia" Version="4.0.0-preview20261129002" />
     <!-- Transitive (Linux D-Bus) dependency of Avalonia; pinned to the patched release (GHSA-xrw6-gwf8-vvr9). -->
   </ItemGroup>
 
