@@ -266,6 +266,78 @@ public sealed partial class BrewManager : PackageManager
     }
 
     /// <summary>
+    /// Casks, then formulae, matching the term (at most <paramref name="limit"/> of each), with descriptions from
+    /// one <c>brew info</c> call per kind. Searching reads Homebrew's local index, so it doesn't go online.
+    /// </summary>
+    public override async Task<IReadOnlyList<AvailablePackage>> SearchAsync(ICommandRunner runner, string executable, string term,
+        int limit, CancellationToken cancellationToken)
+    {
+        var casks = await SearchNamesAsync(runner, executable, "--cask", term, limit, cancellationToken);
+        var formulae = await SearchNamesAsync(runner, executable, "--formula", term, limit, cancellationToken);
+        var (caskInfo, staleCasks) = await SearchInfoAsync(runner, executable, "--cask", casks, cancellationToken);
+        var (formulaInfo, staleFormulae) = await SearchInfoAsync(runner, executable, "--formula", formulae, cancellationToken);
+        return
+        [
+            .. casks.Except(staleCasks).Select(n => Available(n, PackageKind.Cask, caskInfo)),
+            .. formulae.Except(staleFormulae).Select(n => Available(n, PackageKind.Formula, formulaInfo)),
+        ];
+
+        static AvailablePackage Available(string name, PackageKind kind, IReadOnlyDictionary<string, (string? Desc, bool MayNeedPassword)> info) =>
+            info.TryGetValue(name, out var i)
+                ? new AvailablePackage("brew", name, i.Desc, kind, i.MayNeedPassword)
+                : new AvailablePackage("brew", name, null, kind);
+    }
+
+    private async Task<IReadOnlyList<string>> SearchNamesAsync(ICommandRunner runner, string executable, string kind, string term,
+        int limit, CancellationToken cancellationToken)
+    {
+        var output = await SearchProbeAsync(runner, executable, Env, cancellationToken, "search", kind, term);
+        if (output.Succeeded)
+            return BrewSearch.ParseNames(output.Lines, limit);
+        if (BrewSearch.IsNoMatches(output.Lines))
+            return [];
+        throw SearchFailed($"brew search {kind} {term}", output);
+    }
+
+    /// <summary>
+    /// Descriptions for the names. One unknown name fails the whole call, so it is dropped (and returned as stale,
+    /// since it can't be installed either) and the call retried once; if that fails too, the names are shown
+    /// without descriptions.
+    /// </summary>
+    private static async Task<(IReadOnlyDictionary<string, (string? Desc, bool MayNeedPassword)> Info, IReadOnlyList<string> Stale)> SearchInfoAsync(
+        ICommandRunner runner, string executable, string kind, IReadOnlyList<string> names, CancellationToken cancellationToken)
+    {
+        var remaining = names.ToList();
+        var stale = new List<string>();
+        for (var attempt = 0; attempt < 2 && remaining.Count > 0; attempt++)
+        {
+            var output = await SearchProbeAsync(runner, executable, Env, cancellationToken, ["info", "--json=v2", kind, .. remaining]);
+            if (output.Succeeded)
+            {
+                var text = string.Join('\n', output.Lines);
+                int first = text.IndexOf('{'), last = text.LastIndexOf('}');
+                if (first >= 0 && last > first)
+                {
+                    try { return (BrewSearch.ParseInfo(text[first..(last + 1)]), stale); }
+                    catch (System.Text.Json.JsonException ex) { System.Diagnostics.Trace.WriteLine($"brew info {kind} printed unreadable JSON: {ex.Message}"); }
+                }
+                break;
+            }
+            if (BrewSearch.UnknownName(output.Lines) is not { } unknown || !remaining.Remove(unknown))
+                break;
+            stale.Add(unknown);
+        }
+        return (new Dictionary<string, (string?, bool)>(), stale);
+    }
+
+    public override CommandSpec BuildInstallStep(AppSettings settings, string executable, AvailablePackage package)
+    {
+        RequireSafeName(package.Name);
+        var kind = package.Kind == PackageKind.Cask ? "--cask" : "--formula";
+        return new CommandSpec($"Install {package.Name}", executable, ["install", kind, package.Name]) { Environment = Env };
+    }
+
+    /// <summary>
     /// A package name, optionally tap-qualified ("user/tap/name"). Homebrew merges warnings and errors into
     /// the output, and lines such as "Warning: …" must not become packages.
     /// </summary>
