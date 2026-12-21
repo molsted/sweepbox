@@ -124,7 +124,11 @@
                                        TextWrapping="NoWrap" Margin="8,0,0,0" IsVisible="{Binding IsMeasuring}" />
                             <TextBlock DockPanel.Dock="Right" Classes="muted" Text="Searching…" VerticalAlignment="Center"
                                        TextWrapping="NoWrap" Margin="8,0,0,0" IsVisible="{Binding IsSearching}" />
-                            <TextBox Text="{Binding SearchText}" PlaceholderText="Search installed packages and packages to install" />
+                            <TextBox Text="{Binding SearchText}" PlaceholderText="Search installed packages and packages to install">
+                                <TextBox.KeyBindings>
+                                    <KeyBinding Gesture="Enter" Command="{Binding SearchNowCommand}" />
+                                </TextBox.KeyBindings>
+                            </TextBox>
                         </DockPanel>
 
                         <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,8,0,0">
@@ -210,7 +214,7 @@
                                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                                             <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
                                                             <TextBlock Classes="muted" Text="{Binding Description}" VerticalAlignment="Center"
-                                                                       TextTrimming="CharacterEllipsis" MaxWidth="320"
+                                                                       TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxWidth="320"
                                                                        IsVisible="{Binding HasDescription}" />
                                                         </StackPanel>
                                                     </CheckBox>

@@ -443,6 +443,14 @@ public partial class InstalledViewModel : ViewModelBase, IDisposable
         _searchTimer.Start();
     }
 
+    /// <summary>Return in the search box: search now instead of waiting for the pause in typing.</summary>
+    [RelayCommand]
+    private void SearchNow()
+    {
+        _searchTimer?.Stop();
+        StartSearch(keepTicks: true);
+    }
+
     /// <summary>Searches the managers for the current text, unless it's too short or a run is busy.</summary>
     private void StartSearch(bool keepTicks)
     {
