@@ -282,4 +282,102 @@ public sealed class SearchTests : IDisposable
     public void Brew_refuses_to_install_an_unsafe_name() =>
         Assert.Throws<ArgumentException>(() =>
             new BrewManager().BuildInstallStep(new AppSettings(), "/fake/brew", new("brew", "--force", null, PackageKind.Cask)));
+
+    // ---- npm ----
+
+    private const string NpmSearchJson = """
+
+        [
+        {"name":"eslint","description":"An AST-based pattern checker for JavaScript.","version":"10.17.0","publisher":{"username":"eslintbot","email":"x@y"}}
+        ,
+        {"name":"d3-zoom","version":"3.0.0","description":null}
+        ,
+        {"name":"npm","description":"the package manager"}
+        ,
+        {"name":"-evil","description":"[not] safe"}
+        ]
+        npm warn something [x]
+        """;
+
+    [Fact]
+    public void Npm_search_json_is_read_around_blank_lines_and_trailing_warnings()
+    {
+        var found = NpmManager.ParseSearch(NpmSearchJson, 20);
+
+        Assert.Equal(
+            [
+                new AvailablePackage("npm", "eslint", "An AST-based pattern checker for JavaScript.", PackageKind.Package, Publisher: "eslintbot"),
+                new AvailablePackage("npm", "d3-zoom", null, PackageKind.Package),
+            ],
+            found);
+    }
+
+    [Fact]
+    public void An_empty_npm_search_is_an_empty_list() => Assert.Empty(NpmManager.ParseSearch("\n[]\n", 20)!);
+
+    [Fact]
+    public void Npm_search_output_without_json_is_null() => Assert.Null(NpmManager.ParseSearch("npm error code ENOTFOUND", 20));
+
+    [Fact]
+    public void Npm_search_stops_at_the_limit() => Assert.Single(NpmManager.ParseSearch(NpmSearchJson, 1)!);
+
+    [Fact]
+    public async Task Npm_search_puts_the_term_after_a_double_dash()
+    {
+        var runner = new FakeRunner();
+        runner.ProbeAnswers["search --json --searchlimit=20 -- eslint"] = NpmSearchJson;
+
+        var found = await new NpmManager().SearchAsync(runner, "/fake/npm", "eslint", 20, CancellationToken.None);
+
+        Assert.Equal(["eslint", "d3-zoom"], found.Select(p => p.Name));
+    }
+
+    [Fact]
+    public async Task A_failed_npm_search_throws()
+    {
+        var runner = new FakeRunner();
+        runner.ProbeAnswers["search --json --searchlimit=20 -- eslint"] = "npm error network";
+        runner.ProbeExitCodes["search --json --searchlimit=20 -- eslint"] = 1;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new NpmManager().SearchAsync(runner, "/fake/npm", "eslint", 20, CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData("{\"eslint\":\"bin/eslint.js\"}", true)]
+    [InlineData("[{\"eslint\":\"bin/eslint.js\"}]", true)]
+    [InlineData("\"bin/tool.js\"", true)]
+    [InlineData("{}", false)]
+    [InlineData("", false)]
+    public async Task Npm_view_bin_tells_whether_a_package_adds_a_command(string output, bool expected)
+    {
+        var runner = new FakeRunner();
+        runner.ProbeAnswers["view eslint bin --json"] = output;
+
+        Assert.Equal(expected, await new NpmManager().AddsCommandAsync(runner, "/fake/npm", "eslint", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Npm_view_bin_failing_is_unknown()
+    {
+        var runner = new FakeRunner();
+        runner.ProbeExitCodes["view eslint bin --json"] = 1;
+
+        Assert.Null(await new NpmManager().AddsCommandAsync(runner, "/fake/npm", "eslint", CancellationToken.None));
+    }
+
+    [Fact]
+    public void Npm_installs_globally()
+    {
+        var step = new NpmManager().BuildInstallStep(new AppSettings(), "/fake/npm", new("npm", "@angular/cli", null, PackageKind.Package));
+
+        Assert.Equal("Install @angular/cli", step.Description);
+        Assert.Equal(["install", "--global", "@angular/cli"], step.Arguments);
+        Assert.Equal("false", step.Environment["npm_config_fund"]);
+    }
+
+    [Fact]
+    public void Npm_refuses_to_install_an_unsafe_name() =>
+        Assert.Throws<ArgumentException>(() =>
+            new NpmManager().BuildInstallStep(new AppSettings(), "/fake/npm", new("npm", "../x", null, PackageKind.Package)));
 }
