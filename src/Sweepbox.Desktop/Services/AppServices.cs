@@ -19,6 +19,7 @@ public sealed class AppServices : IDisposable
         History = new RunHistoryStore(paths.HistoryFile);
         managers ??= PackageManager.ForThisOS;
         runnerFactory ??= async settings => new ProcessCommandRunner(await ShellEnvironment.ResolvePathAsync(settings.ExtraPath));
+        _runnerFactory = runnerFactory;
         Engine = new MaintenanceEngine(() => Settings.Current, runnerFactory, managers, History, paths.LogDirectory);
         Inventory = new PackageInventory(() => Settings.Current, runnerFactory, managers);
         Scheduler = new Scheduler(Engine, () => Settings.Current, History);
@@ -26,6 +27,8 @@ public sealed class AppServices : IDisposable
         Engine.RunCompleted += Notify;
         Settings.Changed += s => TryApplyLaunchAtLogin(s.LaunchAtLogin);
     }
+
+    private readonly Func<AppSettings, Task<ICommandRunner>> _runnerFactory;
 
     public AppPaths Paths { get; }
     public SettingsStore Settings { get; }
@@ -51,21 +54,39 @@ public sealed class AppServices : IDisposable
     public Task<RunReport?> UninstallAsync(IReadOnlyList<InstalledPackage> packages, Action? onStarted = null) =>
         Engine.UninstallAsync(packages, onStarted);
 
+    /// <summary>Installs the packages as one run; <c>null</c> when another run is in progress.</summary>
+    /// <param name="onStarted">Called once the run is accepted, before its first log line.</param>
+    public Task<RunReport?> InstallAsync(IReadOnlyList<AvailablePackage> packages, Action? onStarted = null) =>
+        Engine.InstallAsync(packages, onStarted);
+
+    /// <summary>Whether installing an npm package adds a command; null when npm isn't found or couldn't tell.</summary>
+    public async Task<bool?> NpmAddsCommandAsync(string name, CancellationToken cancellationToken)
+    {
+        if (Engine.Managers.OfType<NpmManager>().FirstOrDefault() is not { } npm)
+            return null;
+        var runner = await _runnerFactory(Settings.Current);
+        return runner.ResolveExecutable(npm.ExecutableName) is { } executable
+            ? await npm.AddsCommandAsync(runner, executable, name, cancellationToken)
+            : null;
+    }
+
     private void Notify(RunReport report)
     {
         var settings = Settings.Current;
         var failed = report.Outcome == Outcome.Failed;
         if (!((failed && settings.NotifyOnFailure) || (report.Outcome == Outcome.Succeeded && settings.NotifyOnSuccess)))
             return;
-        var uninstall = report.Trigger == RunTrigger.Uninstall;
-        var title = uninstall
-            ? failed ? "Uninstall failed" : "Uninstall finished"
-            : failed ? "Maintenance failed" : "Maintenance finished";
-        Notifier.Show(title, uninstall ? UninstallBody(report) : report.Summary);
+        var title = report.Trigger switch
+        {
+            RunTrigger.Uninstall => failed ? "Uninstall failed" : "Uninstall finished",
+            RunTrigger.Install => failed ? "Install failed" : "Install finished",
+            _ => failed ? "Maintenance failed" : "Maintenance finished",
+        };
+        Notifier.Show(title, MaintenanceEngine.IsMaintenance(report.Trigger) ? report.Summary : PackageRunBody(report));
     }
 
     /// <summary>The failed packages (each manager's failure message), or the summary when nothing failed.</summary>
-    private static string UninstallBody(RunReport report)
+    private static string PackageRunBody(RunReport report)
     {
         var failures = report.Managers
             .Where(m => m.Outcome == Outcome.Failed && !string.IsNullOrEmpty(m.Message))

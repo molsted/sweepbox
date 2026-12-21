@@ -216,6 +216,63 @@ public sealed class EngineTests : IDisposable
     }
 
     [Fact]
+    public async Task Install_runs_one_step_per_package_and_continues_after_a_failure()
+    {
+        _runner.ExitCode = spec => spec.Arguments.Contains("zoom") ? 1 : 0;
+
+        var report = await Engine().InstallAsync([
+            new("brew", "zoom", null, PackageKind.Cask), new("brew", "wget", null, PackageKind.Formula),
+            new("npm", "typescript", null, PackageKind.Package)]);
+
+        Assert.Equal(RunTrigger.Install, report!.Trigger);
+        Assert.Equal(["Install zoom", "Install wget"], report.Managers[0].Steps.Select(s => s.Description));
+        Assert.Equal(Outcome.Failed, report.Managers[0].Outcome);
+        Assert.Equal(["install --global typescript"], report.Managers[1].Steps.Select(s => s.CommandLine.Split(' ', 2)[1]));
+        Assert.Equal(Outcome.Succeeded, report.Managers[1].Outcome);
+    }
+
+    [Fact]
+    public async Task Install_returns_null_while_another_run_is_in_progress()
+    {
+        _runner.Gate = new TaskCompletionSource();
+        var engine = Engine();
+        var running = engine.RunAsync(RunTrigger.Manual);
+
+        Assert.Null(await engine.InstallAsync([new("npm", "typescript", null, PackageKind.Package)]));
+
+        _runner.Gate.SetResult();
+        await running;
+    }
+
+    [Fact]
+    public async Task Install_skips_unsafe_names()
+    {
+        await Engine().InstallAsync([new("npm", "--global", null, PackageKind.Package), new("npm", "typescript", null, PackageKind.Package)]);
+
+        Assert.Equal(["install --global typescript"], _runner.Ran.Select(s => string.Join(' ', s.Arguments)));
+    }
+
+    [Fact]
+    public async Task Install_needs_at_least_one_package() =>
+        await Assert.ThrowsAsync<ArgumentException>(() => Engine().InstallAsync([]));
+
+    [Fact]
+    public async Task Install_does_not_replace_last_run_or_move_the_schedule()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 21, 9, 0, 0, TimeSpan.Zero));
+        var engine = Engine(time);
+        var maintenance = await engine.RunAsync(RunTrigger.Scheduled);
+        time.Advance(TimeSpan.FromHours(5));
+
+        await engine.InstallAsync([new("npm", "typescript", null, PackageKind.Package)]);
+
+        Assert.Same(maintenance, engine.Status.LastRun);
+        Assert.Equal(RunTrigger.Install, _history.Latest!.Trigger);
+        var scheduler = new Scheduler(engine, () => _settings, _history, time);
+        Assert.Equal(maintenance!.StartedAt + TimeSpan.FromHours(24), scheduler.NextRunAt);
+    }
+
+    [Fact]
     public async Task Cancelling_an_uninstall_marks_remaining_managers_cancelled()
     {
         _runner.Gate = new TaskCompletionSource();

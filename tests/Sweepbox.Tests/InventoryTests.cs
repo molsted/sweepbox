@@ -454,6 +454,80 @@ public sealed class InventoryTests
         Assert.Empty(reports);
     }
 
+    [Fact]
+    public async Task Search_reports_each_manager_and_isolates_failures()
+    {
+        var reports = new List<(string Id, IReadOnlyList<AvailablePackage> Found, string? Error)>();
+
+        await InventoryFor(new FakeRunner(), new ThrowingManager(), new FindingManager("a", "tool")).SearchAsync(
+            "tool", (id, found, error) => reports.Add((id, found, error)), CancellationToken.None);
+
+        Assert.Equal(2, reports.Count);
+        Assert.Equal(("boom", 0, "boom"), (reports[0].Id, reports[0].Found.Count, reports[0].Error));
+        Assert.Equal(("a", "tool", null), (reports[1].Id, Assert.Single(reports[1].Found).Name, reports[1].Error));
+    }
+
+    [Fact]
+    public async Task Search_passes_the_cleaned_term_and_the_limit()
+    {
+        var manager = new FindingManager("a", "x");
+
+        await InventoryFor(new FakeRunner(), manager).SearchAsync("  --zoom ", (_, _, _) => { }, CancellationToken.None);
+
+        Assert.Equal(("zoom", 20), (manager.Term, manager.Limit));
+    }
+
+    [Fact]
+    public async Task Search_skips_an_unsearchable_term()
+    {
+        var reports = 0;
+        var manager = new FindingManager("a", "x");
+
+        await InventoryFor(new FakeRunner(), manager).SearchAsync("a\nb", (_, _, _) => reports++, CancellationToken.None);
+
+        Assert.Equal(0, reports);
+        Assert.Null(manager.Term);
+    }
+
+    [Fact]
+    public async Task Search_skips_managers_that_are_not_installed()
+    {
+        var runner = new FakeRunner();
+        runner.Installed.Clear();
+        var reports = 0;
+
+        await InventoryFor(runner, new FindingManager("a", "x")).SearchAsync("x", (_, _, _) => reports++, CancellationToken.None);
+
+        Assert.Equal(0, reports);
+    }
+
+    [Fact]
+    public async Task Search_propagates_cancellation()
+    {
+        using var cts = new CancellationTokenSource();
+        var reports = 0;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            InventoryFor(new FakeRunner(), new FindingManager("a", "x", onSearch: cts.Cancel), new FindingManager("b", "y"))
+                .SearchAsync("x", (_, _, _) => reports++, cts.Token));
+        Assert.Equal(0, reports);
+    }
+
+    private sealed class FindingManager(string id, string name, Action? onSearch = null) : ThrowingManager
+    {
+        public string? Term { get; private set; }
+        public int Limit { get; private set; }
+        public override string Id => id;
+        public override Task<IReadOnlyList<AvailablePackage>> SearchAsync(ICommandRunner runner, string executable, string term, int limit,
+            CancellationToken cancellationToken)
+        {
+            (Term, Limit) = (term, limit);
+            onSearch?.Invoke();
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult<IReadOnlyList<AvailablePackage>>([new(id, name, null, PackageKind.Package)]);
+        }
+    }
+
     private sealed class SizedManager(string id, long bytes, bool skipLast = false, Action? onMeasured = null) : ThrowingManager
     {
         public override string Id => id;
@@ -479,6 +553,9 @@ public sealed class InventoryTests
             throw new InvalidOperationException("boom");
         public override Task<IReadOnlyDictionary<PackageKey, PackageSize?>> MeasureAsync(ICommandRunner runner, string executable,
             IReadOnlyList<InstalledPackage> packages, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("boom");
+        public override Task<IReadOnlyList<AvailablePackage>> SearchAsync(ICommandRunner runner, string executable, string term, int limit,
+            CancellationToken cancellationToken) =>
             throw new InvalidOperationException("boom");
     }
 

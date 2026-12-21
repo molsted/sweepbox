@@ -88,6 +88,29 @@ public sealed class MaintenanceEngine
                 .Where(p => !m.IsProtected(p.Name));
     }
 
+    /// <summary>
+    /// Installs the given packages, one step each, through the same runner, log and report as maintenance.
+    /// Names that aren't safe to pass to a manager are skipped. Returns null if a run is already in progress.
+    /// </summary>
+    /// <param name="onStarted">
+    /// Called once this run has been accepted, before its first log line; not called when another run is in progress.
+    /// </param>
+    public Task<RunReport?> InstallAsync(IReadOnlyList<AvailablePackage> packages, Action? onStarted = null)
+    {
+        if (packages.Count == 0)
+            throw new ArgumentException("Pick at least one package to install.", nameof(packages));
+        foreach (var unsafeName in packages.Where(p => !PackageNames.IsSafe(p.Name)))
+            Trace.WriteLine($"Not installing \"{unsafeName.Name}\": not a package name Sweepbox passes to {unsafeName.ManagerId}.");
+        return ExecuteAsync(
+            RunTrigger.Install,
+            _ => _managers.Where(m => m.IsSupportedOnThisOS && Installable(m).Any()),
+            (m, s, exe) => Installable(m).Select(p => m.BuildInstallStep(s, exe, p)).ToList(),
+            onStarted);
+
+        IEnumerable<AvailablePackage> Installable(PackageManager m) =>
+            packages.Where(p => p.ManagerId == m.Id && PackageNames.IsSafe(p.Name));
+    }
+
     private async Task<RunReport?> ExecuteAsync(
         RunTrigger trigger,
         Func<AppSettings, IEnumerable<PackageManager>> selectManagers,
