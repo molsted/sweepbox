@@ -272,6 +272,50 @@ public sealed class EngineTests : IDisposable
         Assert.Equal(maintenance!.StartedAt + TimeSpan.FromHours(24), scheduler.NextRunAt);
     }
 
+    [Theory]
+    [InlineData(RunTrigger.Manual)]
+    [InlineData(RunTrigger.Uninstall)]
+    [InlineData(RunTrigger.Install)]
+    public async Task Homebrew_steps_in_runs_the_user_started_may_ask_for_a_password(RunTrigger trigger)
+    {
+        var engine = Engine();
+        engine.PasswordPromptsAllowed = true;
+
+        await StartRun(engine, trigger);
+
+        Assert.All(_runner.Ran.Where(s => s.Executable == "/fake/brew"), s => Assert.True(s.AllowPasswordPrompt));
+        Assert.All(_runner.Ran.Where(s => s.Executable == "/fake/npm"), s => Assert.False(s.AllowPasswordPrompt));
+        Assert.Contains(_runner.Ran, s => s.Executable == "/fake/brew");
+    }
+
+    [Fact]
+    public async Task Scheduled_runs_never_ask_for_a_password()
+    {
+        var engine = Engine();
+        engine.PasswordPromptsAllowed = true;
+
+        await engine.RunAsync(RunTrigger.Scheduled);
+
+        Assert.NotEmpty(_runner.Ran);
+        Assert.All(_runner.Ran, s => Assert.False(s.AllowPasswordPrompt));
+    }
+
+    [Fact]
+    public async Task Without_the_app_allowing_it_no_run_asks_for_a_password()
+    {
+        await StartRun(Engine(), RunTrigger.Install);
+        await Engine().RunAsync(RunTrigger.Manual);
+
+        Assert.All(_runner.Ran, s => Assert.False(s.AllowPasswordPrompt));
+    }
+
+    private static Task<RunReport?> StartRun(MaintenanceEngine engine, RunTrigger trigger) => trigger switch
+    {
+        RunTrigger.Install => engine.InstallAsync([new("brew", "zoom", null, PackageKind.Cask), new("npm", "typescript", null, PackageKind.Package)]),
+        RunTrigger.Uninstall => engine.UninstallAsync([new("brew", "zoom", null, PackageKind.Cask), new("npm", "typescript", null, PackageKind.Package)]),
+        _ => engine.RunAsync(trigger),
+    };
+
     [Fact]
     public async Task Cancelling_an_uninstall_marks_remaining_managers_cancelled()
     {

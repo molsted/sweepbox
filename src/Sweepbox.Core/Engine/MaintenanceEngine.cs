@@ -50,6 +50,15 @@ public sealed class MaintenanceEngine
 
     public void Cancel() => _cts?.Cancel();
 
+    /// <summary>
+    /// Lets Homebrew steps in runs the user started (Run Now, install, uninstall) ask for the administrator password
+    /// through Sweepbox. Scheduled runs never do. Off by default; the app turns it on, the command line doesn't.
+    /// </summary>
+    public bool PasswordPromptsAllowed { get; set; }
+
+    private bool MayPrompt(RunTrigger trigger, PackageManager manager) =>
+        PasswordPromptsAllowed && manager.Id == "brew" && trigger is RunTrigger.Manual or RunTrigger.Uninstall or RunTrigger.Install;
+
     /// <summary>True for maintenance runs; installs and uninstalls don't count for the schedule or "last run".</summary>
     public static bool IsMaintenance(RunTrigger trigger) => trigger is RunTrigger.Scheduled or RunTrigger.Manual;
 
@@ -176,6 +185,8 @@ public sealed class MaintenanceEngine
                 }
 
                 var steps = buildSteps(manager, settings, executable);
+                if (MayPrompt(trigger, manager))
+                    steps = [.. steps.Select(s => s with { AllowPasswordPrompt = true })];
                 if (steps.Count == 0)
                 {
                     managerReport.Outcome = Outcome.Skipped;

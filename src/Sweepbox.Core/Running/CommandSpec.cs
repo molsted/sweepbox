@@ -14,6 +14,9 @@ public sealed record CommandSpec(string Description, string Executable, IReadOnl
     /// <summary>A quick lookup (e.g. <c>brew --cache</c>), not a maintenance step.</summary>
     public bool IsProbe { get; init; }
 
+    /// <summary>macOS: the step may ask for the administrator password through Sweepbox (see <see cref="PasswordPrompt"/>).</summary>
+    public bool AllowPasswordPrompt { get; init; }
+
     public string CommandLine => string.Join(' ', new[] { Path.GetFileName(Executable) }.Concat(Arguments.Select(Quote)));
 
     private static string Quote(string arg) => arg.Contains(' ') || arg.Length == 0 ? $"\"{arg}\"" : arg;

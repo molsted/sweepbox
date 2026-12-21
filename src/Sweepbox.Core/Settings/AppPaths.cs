@@ -17,6 +17,9 @@ public sealed class AppPaths
     public string LockFile => Path.Combine(BaseDirectory, ".lock");
     public string LogDirectory => Path.Combine(BaseDirectory, "logs");
 
+    /// <summary>Describes the step that may ask for the administrator password, only while it runs.</summary>
+    public string AskPassReasonFile => Path.Combine(BaseDirectory, "askpass-reason");
+
     /// <summary>The app's previous name; its data folder is moved over on first start.</summary>
     private const string LegacyAppName = "PkgCleaner";
 

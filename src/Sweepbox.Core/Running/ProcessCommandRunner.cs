@@ -4,7 +4,11 @@ using System.Text;
 
 namespace Sweepbox.Core.Running;
 
-public sealed class ProcessCommandRunner(string path) : ICommandRunner
+/// <param name="askPassReasonFile">
+/// Where a step that may ask for the administrator password is described while it runs; null turns password
+/// prompts off (see <see cref="PasswordPrompt"/>).
+/// </param>
+public sealed class ProcessCommandRunner(string path, string? askPassReasonFile = null) : ICommandRunner
 {
     public string Path { get; } = path;
 
@@ -30,6 +34,13 @@ public sealed class ProcessCommandRunner(string path) : ICommandRunner
         psi.Environment["PATH"] = Path;
         foreach (var (key, value) in spec.Environment)
             psi.Environment[key] = value;
+        // Never inherit a password helper; only steps that may prompt get Sweepbox's own.
+        psi.Environment.Remove(PasswordPrompt.AskPassVariable);
+        var askPass = askPassReasonFile is null
+            ? new Dictionary<string, string>()
+            : PasswordPrompt.Environment(spec, Environment.ProcessPath, OperatingSystem.IsMacOS());
+        foreach (var (key, value) in askPass)
+            psi.Environment[key] = value;
 
         var stopwatch = Stopwatch.StartNew();
         using var process = new Process { StartInfo = psi };
@@ -45,6 +56,7 @@ public sealed class ProcessCommandRunner(string path) : ICommandRunner
         process.OutputDataReceived += (_, e) => Emit(e.Data);
         process.ErrorDataReceived += (_, e) => Emit(e.Data);
 
+        using var reason = askPass.Count > 0 ? TryWriteReason(askPassReasonFile!, spec.Description) : null;
         try
         {
             process.Start();
@@ -54,12 +66,26 @@ public sealed class ProcessCommandRunner(string path) : ICommandRunner
             return new CommandResult(-1, stopwatch.Elapsed, Error: ex.Message);
         }
 
-        // No stdin: anything that wants a password (sudo, prompts) fails fast instead of hanging.
+        // No stdin: anything that wants a password (sudo, prompts) fails fast instead of hanging,
+        // unless the step may ask through Sweepbox's own password window (SUDO_ASKPASS).
         process.StandardInput.Close();
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
 
         return await WaitAsync(process, stopwatch, timeout, cancellationToken);
+
+        static IDisposable? TryWriteReason(string file, string description)
+        {
+            try
+            {
+                return PasswordPrompt.WriteReason(file, description);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Trace.WriteLine($"Couldn't prepare the password prompt for \"{description}\": {ex.Message}");
+                return null;
+            }
+        }
     }
 
     private static async Task<CommandResult> WaitAsync(Process process, Stopwatch stopwatch, TimeSpan timeout, CancellationToken cancellationToken)

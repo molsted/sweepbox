@@ -24,6 +24,10 @@ internal static partial class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        // sudo runs Sweepbox as the password helper of a Homebrew step: no log, no lock, just the window.
+        if (AskPass.IsRequested())
+            return AskPass.Run(args);
+
         var paths = AppPaths.Default();
         StartDiagnosticsLog(paths, args.Length > 0 ? args[0] : "app");
 

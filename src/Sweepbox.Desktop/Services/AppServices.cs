@@ -18,7 +18,8 @@ public sealed class AppServices : IDisposable
         Settings = new SettingsStore(paths.SettingsFile);
         History = new RunHistoryStore(paths.HistoryFile);
         managers ??= PackageManager.ForThisOS;
-        runnerFactory ??= async settings => new ProcessCommandRunner(await ShellEnvironment.ResolvePathAsync(settings.ExtraPath));
+        runnerFactory ??= async settings =>
+            new ProcessCommandRunner(await ShellEnvironment.ResolvePathAsync(settings.ExtraPath), paths.AskPassReasonFile);
         _runnerFactory = runnerFactory;
         Engine = new MaintenanceEngine(() => Settings.Current, runnerFactory, managers, History, paths.LogDirectory);
         Inventory = new PackageInventory(() => Settings.Current, runnerFactory, managers);

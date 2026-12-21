@@ -17,6 +17,12 @@ public partial class App : Application
 {
     internal static AppPaths Paths { get; set; } = AppPaths.Default();
 
+    /// <summary>Set when this process only asks for the administrator password (see <see cref="AskPass"/>).</summary>
+    internal static string? AskPassReason { get; set; }
+
+    /// <summary>The password typed in that mode, or null when it was cancelled.</summary>
+    internal static string? AskPassPassword { get; set; }
+
     private AppServices? _services;
     private TrayController? _tray;
     private StatusWindow? _statusWindow;
@@ -29,6 +35,14 @@ public partial class App : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime askPassLifetime && AskPassReason is { } reason)
+        {
+            var window = new PasswordWindow(reason);
+            window.Closed += (_, _) => AskPassPassword = window.Password;
+            askPassLifetime.MainWindow = window;
+            base.OnFrameworkInitializationCompleted();
+            return;
+        }
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             if (OperatingSystem.IsWindows())
@@ -51,6 +65,8 @@ public partial class App : Application
                 }
             };
             _services = new AppServices(Paths);
+            // Homebrew steps in runs started here may ask for the administrator password; never from --run.
+            _services.Engine.PasswordPromptsAllowed = true;
             if (_services.Settings.LoadFailed)
                 Notifier.Show("Settings couldn't be read",
                     "Sweepbox is using default settings until you save them again. Details are in sweepbox.log in the log folder.");
