@@ -50,6 +50,9 @@ public sealed class MaintenanceEngine
 
     public void Cancel() => _cts?.Cancel();
 
+    /// <summary>True for maintenance runs; installs and uninstalls don't count for the schedule or "last run".</summary>
+    public static bool IsMaintenance(RunTrigger trigger) => trigger is RunTrigger.Scheduled or RunTrigger.Manual;
+
     /// <summary>Runs maintenance. Returns null if a run is already in progress.</summary>
     /// <param name="onlyManagerIds">Restrict to these managers (they are run even if disabled in settings).</param>
     public Task<RunReport?> RunAsync(RunTrigger trigger, IReadOnlyCollection<string>? onlyManagerIds = null) =>
@@ -255,7 +258,7 @@ public sealed class MaintenanceEngine
             {
                 _cts.Dispose();
                 _cts = null;
-                Status = new EngineStatus(false, null, null, trigger == RunTrigger.Uninstall ? Status.LastRun : report);
+                Status = new EngineStatus(false, null, null, IsMaintenance(trigger) ? report : Status.LastRun);
                 _gate.Release();
             }
         }
