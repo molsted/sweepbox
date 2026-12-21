@@ -50,6 +50,18 @@ public sealed class MaintenanceEngine
 
     public void Cancel() => _cts?.Cancel();
 
+    /// <summary>
+    /// Lets Homebrew steps in runs the user started (Run Now, install, uninstall) ask for the administrator password
+    /// through Sweepbox. Scheduled runs never do. Off by default; the app turns it on, the command line doesn't.
+    /// </summary>
+    public bool PasswordPromptsAllowed { get; set; }
+
+    private bool MayPrompt(RunTrigger trigger, PackageManager manager) =>
+        PasswordPromptsAllowed && manager.Id == "brew" && trigger is RunTrigger.Manual or RunTrigger.Uninstall or RunTrigger.Install;
+
+    /// <summary>True for maintenance runs; installs and uninstalls don't count for the schedule or "last run".</summary>
+    public static bool IsMaintenance(RunTrigger trigger) => trigger is RunTrigger.Scheduled or RunTrigger.Manual;
+
     /// <summary>Runs maintenance. Returns null if a run is already in progress.</summary>
     /// <param name="onlyManagerIds">Restrict to these managers (they are run even if disabled in settings).</param>
     public Task<RunReport?> RunAsync(RunTrigger trigger, IReadOnlyCollection<string>? onlyManagerIds = null) =>
@@ -83,6 +95,29 @@ public sealed class MaintenanceEngine
                 .SelectMany(p => (IEnumerable<InstalledPackage>)
                     [p, .. (p.Companions ?? []).Select(c => new InstalledPackage(p.ManagerId, c, null, p.Kind))])
                 .Where(p => !m.IsProtected(p.Name));
+    }
+
+    /// <summary>
+    /// Installs the given packages, one step each, through the same runner, log and report as maintenance.
+    /// Names that aren't safe to pass to a manager are skipped. Returns null if a run is already in progress.
+    /// </summary>
+    /// <param name="onStarted">
+    /// Called once this run has been accepted, before its first log line; not called when another run is in progress.
+    /// </param>
+    public Task<RunReport?> InstallAsync(IReadOnlyList<AvailablePackage> packages, Action? onStarted = null)
+    {
+        if (packages.Count == 0)
+            throw new ArgumentException("Pick at least one package to install.", nameof(packages));
+        foreach (var unsafeName in packages.Where(p => !PackageNames.IsSafe(p.Name)))
+            Trace.WriteLine($"Not installing \"{unsafeName.Name}\": not a package name Sweepbox passes to {unsafeName.ManagerId}.");
+        return ExecuteAsync(
+            RunTrigger.Install,
+            _ => _managers.Where(m => m.IsSupportedOnThisOS && Installable(m).Any()),
+            (m, s, exe) => Installable(m).Select(p => m.BuildInstallStep(s, exe, p)).ToList(),
+            onStarted);
+
+        IEnumerable<AvailablePackage> Installable(PackageManager m) =>
+            packages.Where(p => p.ManagerId == m.Id && PackageNames.IsSafe(p.Name));
     }
 
     private async Task<RunReport?> ExecuteAsync(
@@ -150,6 +185,8 @@ public sealed class MaintenanceEngine
                 }
 
                 var steps = buildSteps(manager, settings, executable);
+                if (MayPrompt(trigger, manager))
+                    steps = [.. steps.Select(s => s with { AllowPasswordPrompt = true })];
                 if (steps.Count == 0)
                 {
                     managerReport.Outcome = Outcome.Skipped;
@@ -255,7 +292,7 @@ public sealed class MaintenanceEngine
             {
                 _cts.Dispose();
                 _cts = null;
-                Status = new EngineStatus(false, null, null, trigger == RunTrigger.Uninstall ? Status.LastRun : report);
+                Status = new EngineStatus(false, null, null, IsMaintenance(trigger) ? report : Status.LastRun);
                 _gate.Release();
             }
         }

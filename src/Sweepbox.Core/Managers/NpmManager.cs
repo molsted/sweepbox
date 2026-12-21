@@ -82,6 +82,94 @@ public sealed class NpmManager : PackageManager
         }, cancellationToken);
     }
 
+    /// <summary>
+    /// <c>npm search --json</c>, read from the registry. The term goes after <c>--</c> so it can never be an option.
+    /// </summary>
+    public override async Task<IReadOnlyList<AvailablePackage>> SearchAsync(ICommandRunner runner, string executable, string term,
+        int limit, CancellationToken cancellationToken)
+    {
+        var output = await SearchProbeAsync(runner, executable, Env, cancellationToken,
+            "search", "--json", $"--searchlimit={limit}", "--", term);
+        if (!output.Succeeded)
+            throw SearchFailed($"npm search {term}", output);
+        return ParseSearch(string.Join('\n', output.Lines), limit) ?? throw SearchFailed($"npm search {term}", output);
+    }
+
+    /// <summary>
+    /// Parses <c>npm search --json</c>: the first complete JSON array in the output (warnings may come before or
+    /// after it). Keeps safe, unprotected names. Null when there is no array.
+    /// </summary>
+    internal static IReadOnlyList<AvailablePackage>? ParseSearch(string text, int limit)
+    {
+        using var doc = FirstJson(text, '[');
+        if (doc is null || doc.RootElement.ValueKind != JsonValueKind.Array)
+            return null;
+        return
+        [
+            .. doc.RootElement.EnumerateArray()
+                .Where(e => e.ValueKind == JsonValueKind.Object)
+                .Select(e => (Name: Text(e, "name"), Description: Text(e, "description"),
+                    Publisher: e.TryGetProperty("publisher", out var pub) && pub.ValueKind == JsonValueKind.Object ? Text(pub, "username") : null))
+                .Where(e => e.Name is not null && PackageNames.IsSafe(e.Name) && !IsProtectedName(e.Name))
+                .Select(e => new AvailablePackage("npm", e.Name!, e.Description, PackageKind.Package, Publisher: e.Publisher))
+                .Take(limit),
+        ];
+
+        static string? Text(JsonElement e, string name) =>
+            e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+    }
+
+    /// <summary>
+    /// Whether installing the package adds a command (<c>npm view &lt;name&gt; bin --json</c> lists one). Most npm
+    /// packages are libraries, which add nothing when installed globally. Null when npm couldn't tell.
+    /// </summary>
+    public async Task<bool?> AddsCommandAsync(ICommandRunner runner, string executable, string name, CancellationToken cancellationToken)
+    {
+        RequireSafeName(name);
+        var output = await SearchProbeAsync(runner, executable, Env, cancellationToken, "view", name, "bin", "--json");
+        if (!output.Succeeded)
+            return null;
+        var text = string.Join('\n', output.Lines).Trim();
+        if (text.Length == 0)
+            return false; // npm prints nothing for a package without a bin field
+        using var doc = FirstJson(text, '[', '{', '"');
+        return doc is null ? null : HasCommand(doc.RootElement);
+
+        static bool HasCommand(JsonElement e) => e.ValueKind switch
+        {
+            JsonValueKind.Object => e.EnumerateObject().Any(),
+            JsonValueKind.String => e.GetString() is { Length: > 0 },
+            JsonValueKind.Array => e.EnumerateArray().Any(HasCommand),
+            _ => false,
+        };
+    }
+
+    /// <summary>The first complete JSON value starting at one of <paramref name="starts"/>, ignoring text around it.</summary>
+    private static JsonDocument? FirstJson(string text, params char[] starts)
+    {
+        var bytes = System.Text.Encoding.UTF8.GetBytes(text);
+        for (var i = 0; i < bytes.Length; i++)
+        {
+            if (!starts.Contains((char)bytes[i]))
+                continue;
+            try
+            {
+                var reader = new Utf8JsonReader(bytes.AsSpan(i));
+                return JsonDocument.ParseValue(ref reader);
+            }
+            catch (JsonException)
+            {
+            }
+        }
+        return null;
+    }
+
+    public override CommandSpec BuildInstallStep(AppSettings settings, string executable, AvailablePackage package)
+    {
+        RequireSafeName(package.Name);
+        return new($"Install {package.Name}", executable, ["install", "--global", package.Name]) { Environment = Env };
+    }
+
     public override CommandSpec BuildUninstallStep(AppSettings settings, string executable, InstalledPackage package) =>
         new($"Uninstall {package.Name}", executable, ["uninstall", "--global", package.Name]) { Environment = Env };
 

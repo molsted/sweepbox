@@ -24,6 +24,10 @@ internal static partial class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        // sudo runs Sweepbox as the password helper of a Homebrew step: no log, no lock, just the window.
+        if (AskPass.IsRequested())
+            return AskPass.Run(args);
+
         var paths = AppPaths.Default();
         StartDiagnosticsLog(paths, args.Length > 0 ? args[0] : "app");
 
@@ -47,10 +51,16 @@ internal static partial class Program
     }
 
     // Also used by the XAML previewer.
-    public static AppBuilder BuildAvaloniaApp()
+    public static AppBuilder BuildAvaloniaApp() => BuildAvaloniaApp(showInDock: false);
+
+    /// <param name="showInDock">
+    /// macOS: run as a regular app. The password helper needs it, so its window becomes the key window and typing
+    /// goes into it rather than into the app that was in front.
+    /// </param>
+    public static AppBuilder BuildAvaloniaApp(bool showInDock)
         => AppBuilder.Configure<App>()
             .UsePlatformDetect()
-            .With(new MacOSPlatformOptions { ShowInDock = false })
+            .With(new MacOSPlatformOptions { ShowInDock = showInDock })
             .WithInterFont()
             .LogToTrace();
 

@@ -59,6 +59,23 @@ foreach (var (theme, suffix) in new[] { (ThemeVariant.Light, ""), (ThemeVariant.
             item.IsChecked = true;
         Dispatcher.UIThread.RunJobs();
         Shot(new StatusWindow { DataContext = installed }, $"installed-{platform}{suffix}", selectTab: 1);
+
+        // The same tab searching: matches you have, plus packages to install (one ticked).
+        var search = new StatusViewModel(services, () => { });
+        search.Installed.EnsureLoadedAsync().GetAwaiter().GetResult();
+        search.Installed.SearchText = platform == "windows" ? "git" : "zoom";
+        search.Installed.SearchNowCommand.Execute(null); // headless timers don't tick: search as Return would
+        for (var waited = Stopwatch.StartNew();
+             (search.Installed.IsSearching || search.Installed.IsMeasuring || search.Installed.Available.Count == 0) && waited.Elapsed < TimeSpan.FromSeconds(10);)
+        {
+            Dispatcher.UIThread.RunJobs();
+            Thread.Sleep(20);
+        }
+        if (search.Installed.Available.Count == 0)
+            throw new InvalidOperationException("Searching did not finish.");
+        search.Installed.Available[0].IsChecked = true;
+        Dispatcher.UIThread.RunJobs();
+        Shot(new StatusWindow { DataContext = search }, $"installed-search-{platform}{suffix}", selectTab: 1);
     }
 }
 Console.WriteLine($"Screenshots written to {outDir}");
@@ -168,6 +185,33 @@ internal static class SampleData
         [("npm", "serve")] = new(9_100_000, false),
     };
 
+    /// <summary>Fixed search results ("zoom" on macOS, "git" on Windows), as the real managers report them.</summary>
+    private static readonly Dictionary<(string Manager, string Term), IReadOnlyList<AvailablePackage>> SearchResults = new()
+    {
+        [("brew", "zoom")] =
+        [
+            new("brew", "zoom", null, PackageKind.Cask), // installed: the tab hides it here
+            new("brew", "zoom-for-it-admins", "Video communication and virtual meeting platform", PackageKind.Cask, MayNeedPassword: true),
+            new("brew", "photozoom-pro", null, PackageKind.Cask),
+            new("brew", "dezoomify-rs", "Tiled image downloader", PackageKind.Formula),
+        ],
+        [("npm", "git")] =
+        [
+            new("npm", "git-open", "Open the GitHub page or website for a repository in your browser", PackageKind.Package, Publisher: "paulirish"),
+        ],
+        [("npm", "zoom")] =
+        [
+            new("npm", "d3-zoom", "Pan and zoom SVG, HTML or Canvas using mouse or touch input.", PackageKind.Package, Publisher: "mbostock"),
+        ],
+        [("choco", "git")] =
+        [
+            new("choco", "git", null, PackageKind.Package), // installed: the tab hides it here
+            new("choco", "gitkraken", null, PackageKind.Package),
+            new("choco", "github-desktop", null, PackageKind.Package),
+            new("choco", "git-lfs", null, PackageKind.Package),
+        ],
+    };
+
     /// <summary>
     /// Wraps a real manager for the screenshots: forwards everything, but reports the fixed <see cref="Sizes"/>.
     /// With <paramref name="anyOS"/> the Windows screenshots can list Chocolatey on a Mac.
@@ -189,6 +233,9 @@ internal static class SampleData
                 packages.ToDictionary(PackageKey.Of, p => Sizes.GetValueOrDefault((Id, p.Name))));
         public override CommandSpec BuildUninstallStep(AppSettings settings, string executable, InstalledPackage package) =>
             inner.BuildUninstallStep(settings, executable, package);
+        public override Task<IReadOnlyList<AvailablePackage>> SearchAsync(ICommandRunner runner, string executable, string term, int limit,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(SearchResults.GetValueOrDefault((Id, term)) ?? []);
         public override bool IsProtected(string packageName) => inner.IsProtected(packageName);
     }
 

@@ -204,7 +204,7 @@ The **Live log** tab follows the current run line by line (or shows the last run
 
 ### Installed packages
 
-The **Installed** tab lists what your package managers have installed, so you can remove things you no longer need without opening a terminal.
+The **Installed** tab lists what your package managers have installed, so you can remove things you no longer need, and find and install new ones, without opening a terminal.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/installed-macos-dark.png">
@@ -235,6 +235,33 @@ On Windows the tab lists Chocolatey and npm packages:
 - **Results**: the window switches to **Live log** while the uninstall runs. A failed package doesn't stop the others. The run appears in **History** as an Uninstall, with its own log file. It doesn't change the last-run result, the schedule or the space freed.
 
 You can't start an uninstall while a run is in progress. The list refreshes by itself when it finishes.
+
+### Searching for and installing packages
+
+The **Search** box also finds packages you don't have yet. Type at least two letters and pause, or press **Return**: below your installed packages, an **Available to install** section lists matching packages from your package managers, with a short description where the manager gives one and where each package comes from.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/installed-search-macos-dark.png">
+  <img src="images/installed-search-macos.png" alt="Status window: searching for packages to install" width="760">
+</picture>
+
+On Windows the search covers Chocolatey and npm:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/installed-search-windows-dark.png">
+  <img src="images/installed-search-windows.png" alt="Status window: searching for packages to install (Windows)" width="760">
+</picture>
+
+- **What is searched**: Homebrew apps (casks) and command-line tools (formulae), Chocolatey packages from your configured sources, and the npm registry. Each manager shows at most 20 results. **Searching…** is shown while the managers answer; Homebrew answers at once from its local index, Chocolatey and npm ask their websites. If a manager can't be searched, the section says *Couldn't search* followed by its name.
+- **Already installed**: packages you already have are not offered again; they're in their own group above.
+- **Where it comes from**: each row says *Homebrew app*, *Homebrew tool* (with the tap's name for third-party taps), *Chocolatey community package*, or *npm* with who published it.
+- **Install**: tick the packages you want and press **Install selected (n)**. A dialog lists every package and where it comes from. Nothing is installed until you press **Install**; **Cancel** is the default. Installing runs each package's own install scripts, so only install what you trust.
+- **npm libraries**: most npm packages are code libraries for programmers, which add nothing useful when installed on their own. When you tick an npm package, the dialog checks it and marks it *library – adds no command* if it doesn't add a command.
+- **Administrator password (macOS)**: some Homebrew apps use an installer package that needs your administrator password; their row says **asks for your password**. When the install gets there, Sweepbox shows its own window, *Sweepbox needs your administrator password*, naming the package. Your password goes straight to macOS and is never stored or written to a log. **Cancel**, or no answer within two minutes, fails just that package. The same window can appear when you uninstall such an app or press **Run Now** and an app upgrade needs it. Scheduled runs never ask: those steps fail and are reported, as before.
+- **Administrator permission (Windows)**: if **Ask for administrator rights (UAC)** is on, Windows asks once per Chocolatey package, as when uninstalling.
+- **Results**: the window switches to **Live log** while the install runs. A failed package doesn't stop the others. The run appears in **History** as an Install, with its own log file, and doesn't change the last-run result, the schedule or the space freed. Afterwards the list refreshes: what you installed moves into its group, with its size.
+
+You can't start an install while a run is in progress, and searching pauses until it finishes.
 
 ---
 
@@ -287,7 +314,7 @@ On macOS the executable is `/Applications/Sweepbox.app/Contents/MacOS/Sweepbox`.
 On macOS Sweepbox reads your PATH from your login shell (`~/.zprofile`, `~/.zshrc`), which covers Homebrew, nvm, fnm and Volta. If a tool is still not found, run `which npm` in Terminal and add that folder under *Settings → Extra PATH directories*. `Sweepbox --dry-run` shows where each tool was found.
 
 **A Homebrew cask fails with a password prompt**
-Some casks need an administrator password to upgrade. Sweepbox never waits for input, so the step is reported as failed instead of hanging. Upgrade that cask once in Terminal (`brew upgrade --cask <name>`).
+Some casks need an administrator password to install, upgrade or remove. When you start the run yourself (Run Now, Install or Uninstall), Sweepbox asks for it in its own window. Scheduled runs never ask, so the step is reported as failed instead of waiting: press **Run Now** and enter the password when asked, or upgrade that cask once in Terminal (`brew upgrade --cask <name>`).
 
 **Chocolatey fails: "not running from an elevated command shell"**
 Turn on *Ask for administrator rights (UAC)* in Settings, or start Sweepbox as administrator. If you decline the UAC prompt, the run reports *Administrator permission was declined*.

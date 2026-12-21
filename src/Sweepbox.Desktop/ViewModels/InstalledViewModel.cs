@@ -47,6 +47,30 @@ public partial class PackageItem : ViewModelBase
     partial void OnIsCheckedChanged(bool value) => _checkedChanged();
 }
 
+/// <summary>One package the search found that isn't installed, in the "Available to install" section.</summary>
+public partial class AvailableItem : ViewModelBase
+{
+    private readonly Action _checkedChanged;
+
+    public AvailableItem(AvailablePackage package, Action checkedChanged)
+    {
+        Package = package;
+        _checkedChanged = checkedChanged;
+    }
+
+    public AvailablePackage Package { get; }
+    public string Name => Package.Name;
+    public string Description => Package.Description ?? "";
+    public bool HasDescription => !string.IsNullOrWhiteSpace(Package.Description);
+    public string SourceText => InstalledViewModel.SourceText(Package);
+    public string FlagText => Package.MayNeedPassword ? InstalledViewModel.PasswordFlag : "";
+    public bool HasFlag => Package.MayNeedPassword;
+
+    [ObservableProperty] private bool _isChecked;
+
+    partial void OnIsCheckedChanged(bool value) => _checkedChanged();
+}
+
 /// <summary>One manager (and, for Homebrew, one kind) in the Installed tab.</summary>
 public partial class PackageGroup : ViewModelBase
 {
@@ -110,10 +134,25 @@ public partial class PackageGroup : ViewModelBase
     }
 }
 
-/// <summary>The Installed tab: lists installed packages and uninstalls the ticked ones.</summary>
+/// <summary>
+/// The Installed tab: lists installed packages and uninstalls the ticked ones; the search also finds packages to
+/// install and installs the ticked ones.
+/// </summary>
 public partial class InstalledViewModel : ViewModelBase, IDisposable
 {
     public const string BusyText = "Sweepbox is busy – the list will refresh when it finishes";
+    public const string PasswordFlag = "asks for your password";
+    public const string LibraryNote = "library – adds no command";
+    public const string TrustNote = "Installing runs each package's own install scripts. Only install what you trust.";
+
+    /// <summary>Online search starts once the search text has this many characters…</summary>
+    private const int SearchMinLength = 2;
+
+    /// <summary>…and hasn't changed for this long.</summary>
+    private static readonly TimeSpan SearchDelay = TimeSpan.FromMilliseconds(600);
+
+    /// <summary>How long the confirmation may wait for npm to say which packages add a command.</summary>
+    private static readonly TimeSpan NpmCheckBudget = TimeSpan.FromSeconds(10);
 
     private static readonly string[] GroupTitles =
         ["Homebrew – apps (casks)", "Homebrew – command-line tools", "Chocolatey", "npm (global)"];
@@ -131,6 +170,12 @@ public partial class InstalledViewModel : ViewModelBase, IDisposable
     private Task? _loadTask;
     private bool _loadDeferred;
     private bool _disposed;
+    private DispatcherTimer? _searchTimer;
+    private CancellationTokenSource? _searchCts;
+    // Incremented whenever a search starts or is dropped; results for an older search are ignored.
+    private int _searchGeneration;
+    // The term of the search shown (or running), so a reload can search it again.
+    private string? _searchedTerm;
 
     /// <param name="showLog">Switches to the live log.</param>
     /// <param name="clearLog">Clears the live log; called from the engine once the uninstall run is accepted.</param>
@@ -152,14 +197,58 @@ public partial class InstalledViewModel : ViewModelBase, IDisposable
     /// <summary>Asks the user to confirm; null (headless) means "not confirmed".</summary>
     public Func<IReadOnlyList<InstalledPackage>, IReadOnlyList<string>, Task<bool>>? Confirm { get; set; }
 
+    /// <summary>Asks the user to confirm an install, given its lines and notes; null (headless) means "not confirmed".</summary>
+    public Func<IReadOnlyList<string>, IReadOnlyList<string>, Task<bool>>? ConfirmInstall { get; set; }
+
+    /// <summary>What the search found that isn't installed, in manager order.</summary>
+    public ObservableCollection<AvailableItem> Available { get; } = [];
+
+    /// <summary>One line per manager whose search failed.</summary>
+    public ObservableCollection<string> SearchErrors { get; } = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowAvailable))]
+    private bool _isSearching;
+
+    /// <summary>The "Available to install" section shows while searching or when the search found or failed something.</summary>
+    public bool ShowAvailable => _searchedTerm is not null && (IsSearching || Available.Count > 0 || SearchErrors.Count > 0);
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(InstallLabel))]
+    [NotifyCanExecuteChangedFor(nameof(InstallSelectedCommand))]
+    private int _installCount;
+
+    public string InstallLabel => $"Install selected ({InstallCount})";
+
+    /// <summary>"Homebrew app", "Homebrew tool from user/tap", "npm · published by x", "Chocolatey community package".</summary>
+    public static string SourceText(AvailablePackage package)
+    {
+        var slash = package.Name.LastIndexOf('/');
+        var tap = package.ManagerId == "brew" && slash > 0 ? " from " + package.Name[..slash] : "";
+        return (package.ManagerId, package.Kind) switch
+        {
+            ("brew", PackageKind.Cask) => "Homebrew app" + tap,
+            ("brew", _) => "Homebrew tool" + tap,
+            ("npm", _) => package.Publisher is { Length: > 0 } publisher ? $"npm · published by {publisher}" : "npm",
+            ("choco", _) => "Chocolatey community package",
+            _ => package.ManagerId,
+        };
+    }
+
+    /// <summary>"zoom (Homebrew app) – asks for your password", plus the npm library note when it adds no command.</summary>
+    public static string InstallLine(AvailablePackage package, bool? addsCommand) =>
+        $"{package.Name} ({SourceText(package)})" +
+        (package.MayNeedPassword ? " – " + PasswordFlag : "") +
+        (addsCommand == false ? " – " + LibraryNote : "");
+
     [ObservableProperty] private string _searchText = "";
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(RefreshCommand), nameof(UninstallSelectedCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RefreshCommand), nameof(UninstallSelectedCommand), nameof(InstallSelectedCommand))]
     private bool _isLoading;
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(RefreshCommand), nameof(UninstallSelectedCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RefreshCommand), nameof(UninstallSelectedCommand), nameof(InstallSelectedCommand))]
     private bool _isBusy;
 
     [ObservableProperty]
@@ -221,7 +310,7 @@ public partial class InstalledViewModel : ViewModelBase, IDisposable
     }
 
     [RelayCommand(CanExecute = nameof(CanAct))]
-    private void Refresh() => _loadTask = LoadAsync(keepTicks: false);
+    private void Refresh() => _loadTask = LoadAsync(keepTicks: false, searchAgain: true);
 
     private bool CanAct() => !IsBusy && !IsLoading;
 
@@ -270,7 +359,202 @@ public partial class InstalledViewModel : ViewModelBase, IDisposable
 
     private bool CanUninstall() => CanAct() && SelectedCount > 0;
 
-    partial void OnSearchTextChanged(string value) => ApplyFilter();
+    [RelayCommand(CanExecute = nameof(CanInstall))]
+    private async Task InstallSelectedAsync()
+    {
+        var packages = Available.Where(i => i.IsChecked).Select(i => i.Package).ToList();
+        if (packages.Count == 0)
+            return;
+
+        // Most npm search hits are libraries: say so for those that add no command.
+        var addsCommand = new Dictionary<string, bool?>();
+        using (var budget = new CancellationTokenSource(NpmCheckBudget))
+        {
+            foreach (var npm in packages.Where(p => p.ManagerId == "npm"))
+            {
+                try
+                {
+                    addsCommand[npm.Name] = await _services.NpmAddsCommandAsync(npm.Name, budget.Token);
+                }
+                catch (Exception ex)
+                {
+                    Trace.WriteLine($"Couldn't check whether {npm.Name} adds a command: {ex.Message}");
+                }
+            }
+        }
+
+        var lines = packages.Select(p => InstallLine(p, addsCommand.GetValueOrDefault(p.Name))).ToList();
+        List<string> notes = [TrustNote, .. UninstallNotes.ForInstall(_services.Settings.Current, packages, Environment.IsPrivilegedProcess)];
+        if (ConfirmInstall is null || !await ConfirmInstall(lines, notes))
+            return;
+
+        // A run may have started while the dialog was open; don't clear its log.
+        if (_services.Engine.Status.IsRunning)
+        {
+            StatusMessage = BusyText;
+            return;
+        }
+
+        // Searching and measuring probe the package managers too; don't compete with the install run.
+        CancelMeasuring();
+        CancelSearch();
+        _showLog();
+        try
+        {
+            if (await _services.InstallAsync(packages, _clearLog) is null)
+            {
+                StatusMessage = BusyText;
+                _showInstalled?.Invoke();
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Could not install: {ex.Message}";
+            _showInstalled?.Invoke();
+            if (_inventories is { } inventories && _loadCts is null && !IsBusy)
+                StartMeasuring(inventories);
+        }
+    }
+
+    private bool CanInstall() => CanAct() && InstallCount > 0;
+
+    partial void OnSearchTextChanged(string value)
+    {
+        ApplyFilter();
+        ScheduleSearch();
+    }
+
+    /// <summary>Restarts the pause-in-typing timer; a term too short to search drops the results at once.</summary>
+    private void ScheduleSearch()
+    {
+        if (_disposed)
+            return;
+        _searchTimer ??= new DispatcherTimer(SearchDelay, DispatcherPriority.Background, (_, _) =>
+        {
+            _searchTimer?.Stop();
+            StartSearch(keepTicks: true);
+        });
+        _searchTimer.Stop();
+        if (SearchText.Trim().Length < SearchMinLength)
+        {
+            DropSearch();
+            return;
+        }
+        _searchTimer.Start();
+    }
+
+    /// <summary>Return in the search box: search now instead of waiting for the pause in typing.</summary>
+    [RelayCommand]
+    private void SearchNow()
+    {
+        _searchTimer?.Stop();
+        StartSearch(keepTicks: true);
+    }
+
+    /// <summary>Searches the managers for the current text, unless it's too short or a run is busy.</summary>
+    private void StartSearch(bool keepTicks)
+    {
+        var term = SearchText.Trim();
+        if (_disposed || term.Length < SearchMinLength)
+            return;
+        if (IsBusy)
+        {
+            // Searching probes the package managers; the reload after the run searches again.
+            _searchedTerm = term;
+            return;
+        }
+        var ticked = keepTicks ? Available.Where(i => i.IsChecked).Select(i => i.Package.Key).ToHashSet() : [];
+        CancelSearch();
+        var generation = ++_searchGeneration;
+        var cts = _searchCts = new CancellationTokenSource();
+        _searchedTerm = term;
+        Available.Clear();
+        SearchErrors.Clear();
+        IsSearching = true;
+        UpdateInstallCount();
+        _ = SearchAsync(term, generation, ticked, cts);
+    }
+
+    private async Task SearchAsync(string term, int generation, HashSet<PackageKey> ticked, CancellationTokenSource cts)
+    {
+        try
+        {
+            await Task.Run(() => _services.Inventory.SearchAsync(term,
+                (id, found, error) => Dispatcher.UIThread.Post(() => ApplySearchResults(id, found, error, generation, ticked, cts)),
+                cts.Token));
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            // Replaced by a newer search, a run, or the window closed.
+        }
+        catch (Exception ex)
+        {
+            Trace.WriteLine($"Could not search: {ex.Message}");
+        }
+        finally
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_searchCts == cts)
+                {
+                    _searchCts = null;
+                    if (!_disposed)
+                        IsSearching = false;
+                }
+                cts.Dispose();
+            });
+        }
+    }
+
+    private void ApplySearchResults(string managerId, IReadOnlyList<AvailablePackage> found, string? error, int generation,
+        HashSet<PackageKey> ticked, CancellationTokenSource cts)
+    {
+        if (_disposed || generation != _searchGeneration || cts.IsCancellationRequested)
+            return;
+        if (error is not null)
+        {
+            var name = _services.Engine.Managers.FirstOrDefault(m => m.Id == managerId)?.ShortName ?? managerId;
+            SearchErrors.Add($"Couldn't search {name}");
+        }
+        var installed = _inventories?.SelectMany(i => i.Packages).ToList() ?? [];
+        foreach (var package in AvailableFilter.Exclude(found, installed))
+            Available.Add(new AvailableItem(package, UpdateInstallCount) { IsChecked = ticked.Contains(package.Key) });
+        UpdateInstallCount();
+        OnPropertyChanged(nameof(ShowAvailable));
+    }
+
+    private void RemoveInstalledFromAvailable()
+    {
+        if (_inventories is null || Available.Count == 0)
+            return;
+        var keep = AvailableFilter.Exclude([.. Available.Select(i => i.Package)], [.. _inventories.SelectMany(i => i.Packages)])
+            .Select(p => p.Key).ToHashSet();
+        foreach (var item in Available.Where(i => !keep.Contains(i.Package.Key)).ToList())
+            Available.Remove(item);
+        UpdateInstallCount();
+        OnPropertyChanged(nameof(ShowAvailable));
+    }
+
+    /// <summary>Cancels a search in progress; its results are ignored.</summary>
+    private void CancelSearch()
+    {
+        _searchGeneration++;
+        _searchCts?.Cancel();
+    }
+
+    /// <summary>Clears the search results (and their ticks), e.g. when the search box is emptied.</summary>
+    private void DropSearch()
+    {
+        CancelSearch();
+        _searchedTerm = null;
+        Available.Clear();
+        SearchErrors.Clear();
+        IsSearching = false;
+        UpdateInstallCount();
+        OnPropertyChanged(nameof(ShowAvailable));
+    }
+
+    private void UpdateInstallCount() => InstallCount = Available.Count(i => i.IsChecked);
 
     partial void OnSortBySizeChanged(bool value)
     {
@@ -282,8 +566,13 @@ public partial class InstalledViewModel : ViewModelBase, IDisposable
     {
         if (value)
         {
-            // Measuring probes the package managers too; the reload after the run remeasures.
+            // Measuring and searching probe the package managers too; the reload after the run does both again.
             CancelMeasuring();
+            if (_searchCts is not null)
+            {
+                CancelSearch();
+                IsSearching = false;
+            }
             StatusMessage = BusyText;
         }
         else if (StatusMessage == BusyText)
@@ -291,7 +580,8 @@ public partial class InstalledViewModel : ViewModelBase, IDisposable
     }
 
     /// <param name="keepTicks">Tick the same packages (by manager, name and kind) in the new list.</param>
-    private async Task LoadAsync(bool keepTicks)
+    /// <param name="searchAgain">Afterwards, search again for the current text (search ticks are kept only with keepTicks).</param>
+    private async Task LoadAsync(bool keepTicks, bool searchAgain = false)
     {
         _loadCts?.Cancel();
         CancelMeasuring();
@@ -306,7 +596,11 @@ public partial class InstalledViewModel : ViewModelBase, IDisposable
             {
                 BuildGroups(inventories, keepTicks);
                 _inventories = inventories;
+                // Results that arrived before this list (or for an older one) may name packages that are installed.
+                RemoveInstalledFromAvailable();
                 StartMeasuring(inventories);
+                if (searchAgain && _searchedTerm is not null)
+                    StartSearch(keepTicks);
             }
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
@@ -474,11 +768,11 @@ public partial class InstalledViewModel : ViewModelBase, IDisposable
     private void OnRunCompleted(RunReport report) => Dispatcher.UIThread.Post(() =>
     {
         // Reload only if the list was shown (or asked for) before. Ticks survive a maintenance run;
-        // after an uninstall they clear.
+        // after an install or uninstall they clear. What was installed leaves the search results.
         if (_disposed || (_loadTask is null && !_loadDeferred))
             return;
         _loadDeferred = false;
-        _loadTask = LoadAsync(keepTicks: report.Trigger != RunTrigger.Uninstall);
+        _loadTask = LoadAsync(keepTicks: MaintenanceEngine.IsMaintenance(report.Trigger), searchAgain: true);
     });
 
     public void Dispose()
@@ -488,5 +782,7 @@ public partial class InstalledViewModel : ViewModelBase, IDisposable
         _services.Engine.RunCompleted -= OnRunCompleted;
         _loadCts?.Cancel();
         CancelMeasuring();
+        _searchTimer?.Stop();
+        CancelSearch();
     }
 }

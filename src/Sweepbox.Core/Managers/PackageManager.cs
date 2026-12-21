@@ -111,15 +111,61 @@ public abstract class PackageManager
     /// <summary>An inventory with the given packages (usually none) and an error saying why listing failed.</summary>
     protected ManagerInventory ListFailed(string command, ProbeOutput output, IReadOnlyList<InstalledPackage>? packages = null)
     {
-        var reason = output.Result.TimedOut
-            ? $" (timed out after {ListTimeout.TotalSeconds:0} s)."
-            : $" (exit {output.ExitCode})" + (LastLine(output) is { } last ? ": " + last : "") + ".";
+        var reason = FailureReason(output, ListTimeout);
         System.Diagnostics.Trace.WriteLine(
             $"{ShortName} listing failed: {command}{reason}{Environment.NewLine}{string.Join(Environment.NewLine, output.Lines)}");
         return new(Id, DisplayName, packages ?? [], $"Couldn't list {ShortName} packages: \"{command}\" failed{reason}");
+    }
 
-        static string? LastLine(ProbeOutput output) =>
-            output.Lines.Select(l => l.Trim()).LastOrDefault(l => l.Length > 0) ?? output.Result.Error;
+    /// <summary>" (exit 1): last line." or " (timed out after 60 s)."</summary>
+    private static string FailureReason(ProbeOutput output, TimeSpan timeout)
+    {
+        if (output.Result.TimedOut)
+            return $" (timed out after {timeout.TotalSeconds:0} s).";
+        var last = output.Lines.Select(l => l.Trim()).LastOrDefault(l => l.Length > 0) ?? output.Result.Error;
+        return $" (exit {output.ExitCode})" + (last is null ? "" : ": " + last) + ".";
+    }
+
+    /// <summary>
+    /// Packages matching <paramref name="term"/> (already cleaned by <see cref="SearchTerm.Clean"/>), at most
+    /// <paramref name="limit"/> per kind. Throws <see cref="InvalidOperationException"/> when searching fails.
+    /// The default finds nothing.
+    /// </summary>
+    public virtual Task<IReadOnlyList<AvailablePackage>> SearchAsync(ICommandRunner runner, string executable, string term, int limit,
+        CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<AvailablePackage>>([]);
+
+    /// <summary>The command that installs one package found by <see cref="SearchAsync"/>.</summary>
+    public virtual CommandSpec BuildInstallStep(AppSettings settings, string executable, AvailablePackage package) =>
+        throw new NotSupportedException($"{ShortName} can't install packages.");
+
+    /// <summary>Throws unless the name is one Sweepbox may pass to a package manager.</summary>
+    protected static void RequireSafeName(string name)
+    {
+        if (!PackageNames.IsSafe(name))
+            throw new ArgumentException($"\"{name}\" isn't a package name Sweepbox will install.", nameof(name));
+    }
+
+    /// <summary>How long one search probe may take; registries can be slow, but typing shouldn't wait long.</summary>
+    protected static readonly TimeSpan SearchTimeout = TimeSpan.FromSeconds(20);
+
+    /// <summary>A probe for searching: short timeout, and cancellation throws rather than reading as a failure.</summary>
+    protected static async Task<ProbeOutput> SearchProbeAsync(ICommandRunner runner, string executable,
+        IReadOnlyDictionary<string, string> environment, CancellationToken cancellationToken, params string[] args)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var output = await ProbeAsync(runner, executable, environment, SearchTimeout, cancellationToken, args);
+        cancellationToken.ThrowIfCancellationRequested();
+        return output;
+    }
+
+    /// <summary>The exception for a search command that failed, with its reason; also written to Trace.</summary>
+    protected InvalidOperationException SearchFailed(string command, ProbeOutput output)
+    {
+        var reason = FailureReason(output, SearchTimeout);
+        System.Diagnostics.Trace.WriteLine(
+            $"{ShortName} search failed: {command}{reason}{Environment.NewLine}{string.Join(Environment.NewLine, output.Lines)}");
+        return new InvalidOperationException($"\"{command}\" failed{reason}");
     }
 
     /// <summary>Runs a quick query command (e.g. <c>brew --cache</c>) and returns its last line if it is an absolute path.</summary>

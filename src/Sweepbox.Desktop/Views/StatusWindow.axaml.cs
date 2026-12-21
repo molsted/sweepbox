@@ -21,11 +21,17 @@ public partial class StatusWindow : Window
         base.OnDataContextChanged(e);
         // The confirmation is modal over this window.
         if (DataContext is StatusViewModel vm)
+        {
             vm.Installed.Confirm = (packages, notes) => new UninstallConfirmDialog
             {
                 DataContext = new UninstallConfirmation(
                     packages.Select(InstalledViewModel.ConfirmationLine).ToList(),
                     notes),
             }.ShowDialog<bool>(this);
+            vm.Installed.ConfirmInstall = (lines, notes) => new UninstallConfirmDialog
+            {
+                DataContext = new UninstallConfirmation(lines, notes, IsInstall: true),
+            }.ShowDialog<bool>(this);
+        }
     }
 }

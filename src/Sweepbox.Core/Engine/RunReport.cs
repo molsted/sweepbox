@@ -5,6 +5,7 @@ public enum RunTrigger
     Scheduled,
     Manual,
     Uninstall,
+    Install,
 }
 
 public enum Outcome

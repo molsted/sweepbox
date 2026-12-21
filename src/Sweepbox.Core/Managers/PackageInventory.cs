@@ -82,6 +82,46 @@ public sealed class PackageInventory(
         }
     }
 
+    /// <summary>The most results one manager reports per kind.</summary>
+    public const int SearchLimit = 20;
+
+    /// <summary>
+    /// Searches every supported manager whose executable is found, enabled or not, one after another (to avoid
+    /// bursts against the registries), and calls <paramref name="onManagerResults"/> with the manager id, its
+    /// results and an error message (null when it worked). Does nothing when <see cref="SearchTerm.Clean"/>
+    /// rejects the term. Cancellation propagates.
+    /// </summary>
+    public async Task SearchAsync(string term, Action<string, IReadOnlyList<AvailablePackage>, string?> onManagerResults,
+        CancellationToken cancellationToken)
+    {
+        if (SearchTerm.Clean(term) is not { } cleaned)
+            return;
+        var runner = await runnerFactory(settings());
+        foreach (var m in managers)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!m.IsSupportedOnThisOS || runner.ResolveExecutable(m.ExecutableName) is not { } executable)
+                continue;
+            IReadOnlyList<AvailablePackage> found;
+            string? error = null;
+            try
+            {
+                found = await m.SearchAsync(runner, executable, cleaned, SearchLimit, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine($"Searching {m.DisplayName} failed: {ex.Message}");
+                (found, error) = ([], ex.Message);
+            }
+            onManagerResults(m.Id, found, error);
+        }
+    }
+
     private static Dictionary<PackageKey, PackageSize?> Unknown(IEnumerable<InstalledPackage> packages)
     {
         var result = new Dictionary<PackageKey, PackageSize?>();
