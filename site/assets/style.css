@@ -190,7 +190,7 @@ section { padding: 88px 0; }
 .card p { margin: 0; color: var(--ink-2); font-size: 16px; }
 .card .icon { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; color: var(--orange); background: color-mix(in srgb, var(--orange) 12%, transparent); }
 .card .icon svg { width: 24px; height: 24px; }
-.span-2 { grid-column: span 2; } .span-3 { grid-column: span 3; } .span-4 { grid-column: span 4; }
+.span-2 { grid-column: span 2; } .span-3 { grid-column: span 3; } .span-4 { grid-column: span 4; } .span-6 { grid-column: 1 / -1; }
 @media (max-width: 900px) { .bento { grid-template-columns: 1fr 1fr; } .span-2, .span-3, .span-4 { grid-column: span 2; } }
 @media (min-width: 560px) and (max-width: 900px) { .span-2 { grid-column: span 1; } }
 .card.freed { background: linear-gradient(140deg, var(--orange), var(--amber)); color: #fff; border: 0; }
