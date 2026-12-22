@@ -61,13 +61,27 @@ for ARCH in $ARCHS; do
 
   echo "==> Signing ($([[ "$SIGN_IDENTITY" == "-" ]] && echo ad-hoc || echo "$SIGN_IDENTITY"))"
   SIGN_ARGS=(--force --timestamp --options runtime --entitlements "$ROOT/installer/macos/entitlements.plist" -s "$SIGN_IDENTITY")
-  [[ "$SIGN_IDENTITY" == "-" ]] && SIGN_ARGS=(--force -s -)
+  # Ad-hoc signatures get no secure timestamp; without --timestamp=none codesign still contacts
+  # Apple's timestamp server when replacing Microsoft's timestamped dylib signatures, and fails
+  # on a runner whose clock is a few minutes off ("timestamps differ by N seconds").
+  [[ "$SIGN_IDENTITY" == "-" ]] && SIGN_ARGS=(--force --timestamp=none -s -)
   # .NET keeps managed dlls/json next to the executable, so every file in MacOS/ is signed
   # individually (as in Avalonia's macOS deployment guide), then the bundle itself.
   # The main executable is signed last, as part of the bundle.
   while IFS= read -r -d '' f; do
     [[ "$f" == "$APP/Contents/MacOS/Sweepbox" ]] && continue
-    codesign "${SIGN_ARGS[@]}" "$f" 2>/dev/null
+    # Quiet on success ("replacing existing signature"), but show which file failed and why.
+    # Ad-hoc: drop the vendor's (timestamped) signature first; replacing it in place fails on a
+    # runner whose clock is off ("timestamps differ by N seconds"), even with --timestamp=none.
+    if [[ "$SIGN_IDENTITY" == "-" ]] && codesign -d "$f" >/dev/null 2>&1; then
+      codesign --remove-signature "$f"
+    fi
+    if ! out="$(codesign "${SIGN_ARGS[@]}" "$f" 2>&1)"; then
+      echo "codesign failed for ${f#"$APP/"}:" >&2
+      echo "$out" >&2
+      sntp time.apple.com 2>&1 | tail -1 >&2 || true  # shows the clock offset, for diagnosis
+      exit 1
+    fi
   done < <(find "$APP/Contents/MacOS" -type f -print0)
   codesign "${SIGN_ARGS[@]}" "$APP"
   codesign --verify --strict "$APP"
