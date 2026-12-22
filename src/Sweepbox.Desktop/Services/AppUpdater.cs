@@ -79,6 +79,7 @@ public sealed class AppUpdater
             UIFactory = new SweepboxUIFactory(_icon),
             // The installers start the new version themselves; on macOS the DMG is opened for a drag-install.
             RelaunchAfterUpdate = false,
+            Logger = new TraceLogger("netsparkle"), // NetSparkle 4 is silent without one; keeps update diagnostics in sweepbox.log
         };
         sparkle.CloseApplication += () => _quit(); // NetSparkle launches the installer only after we exit
         return sparkle;
